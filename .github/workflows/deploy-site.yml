@@ -1,0 +1,137 @@
+name: Deploy Proof Atlas to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Cloudflare Pages project name"
+        required: false
+        default: "lean4lean-rocq-hol"
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: "proof-atlas-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  build-verify-deploy:
+    name: Build, Verify & Deploy Proof Atlas
+    runs-on: ubuntu-latest
+    env:
+      CF_PAGES_PROJECT: ${{ github.event.inputs.project_name || vars.CF_PAGES_PROJECT || 'lean4lean-rocq-hol' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build Proof Atlas static site
+        id: build
+        run: |
+          GIT_REF="${{ github.event.pull_request.head.sha || github.sha }}"
+          echo "git_ref=${GIT_REF}" >> "$GITHUB_OUTPUT"
+          python3 scripts/build_site.py --out build/site --git-ref "${GIT_REF}"
+
+      - name: Verify site integrity & GitHub line anchors
+        run: |
+          python3 scripts/verify_site.py --site build/site
+
+      - name: Run audit-build self-test
+        run: |
+          bash scripts/audit-build.sh --self-test
+
+      - name: Check Cloudflare credentials availability
+        id: cf_creds
+        env:
+          CF_ACCT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOK: ${{ secrets.CLOUDFLARE_ACCOUNT_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [[ -n "$CF_ACCT" && -n "$CF_TOK" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare secrets unavailable (e.g. external fork PR); skipping deploy step."
+          fi
+
+      - name: Ensure Cloudflare Pages project exists
+        if: steps.cf_creds.outputs.available == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNT_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          HTTP_STATUS="$(
+            curl -sS -o /tmp/cf_check.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${CF_PAGES_PROJECT}"
+          )"
+          if [[ "$HTTP_STATUS" == "404" ]]; then
+            echo "Creating Cloudflare Pages project '${CF_PAGES_PROJECT}'..."
+            CREATE_STATUS="$(
+              curl -sS -o /tmp/cf_create.json -w '%{http_code}' \
+                -X POST \
+                -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+                -H "Content-Type: application/json" \
+                --data "{\"name\":\"${CF_PAGES_PROJECT}\",\"production_branch\":\"main\"}" \
+                "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
+            )"
+            if [[ "$CREATE_STATUS" != "200" && "$CREATE_STATUS" != "201" ]]; then
+              echo "Failed to create Pages project (HTTP ${CREATE_STATUS})" >&2
+              cat /tmp/cf_create.json >&2
+              exit 1
+            fi
+          elif [[ "$HTTP_STATUS" != "200" ]]; then
+            echo "Failed to query Cloudflare Pages API (HTTP ${HTTP_STATUS})" >&2
+            cat /tmp/cf_check.json >&2
+            exit 1
+          fi
+
+      - name: Deploy to Cloudflare Pages
+        id: deploy
+        if: steps.cf_creds.outputs.available == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_ACCOUNT_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: >-
+            pages deploy build/site
+            --project-name=${{ env.CF_PAGES_PROJECT }}
+            --branch=${{ github.head_ref || github.ref_name }}
+            --commit-hash=${{ steps.build.outputs.git_ref }}
+            --commit-dirty=false
+
+      - name: Write deployment summary
+        if: always()
+        run: |
+          {
+            echo "## Lean4Lean Proof Atlas Deployment"
+            echo ""
+            echo "- **Project**: \`${CF_PAGES_PROJECT}\`"
+            echo "- **Branch**: \`${{ github.head_ref || github.ref_name }}\`"
+            echo "- **Commit SHA**: \`${{ steps.build.outputs.git_ref }}\`"
+            if [[ -n "${{ steps.deploy.outputs.deployment-url }}" ]]; then
+              echo "- **Live Deployment URL**: ${{ steps.deploy.outputs.deployment-url }}"
+            fi
+            if [[ -n "${{ steps.deploy.outputs.pages-deployment-alias-url }}" ]]; then
+              echo "- **Branch Preview Alias**: ${{ steps.deploy.outputs.pages-deployment-alias-url }}"
+            fi
+            echo "- **Production URL**: https://${CF_PAGES_PROJECT}.pages.dev"
+          } >> "$GITHUB_STEP_SUMMARY"
