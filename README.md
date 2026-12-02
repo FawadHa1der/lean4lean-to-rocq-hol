@@ -154,3 +154,26 @@ All commands use the project-local toolchain wrapper `scripts/toolchain-exec.sh`
 | **Declarative `Theory/` Metatheory** | Complete port (`14,589L`): `SemanticModel`, `DeclarativeTyping`, `TypingLemmas`, `LevelSat`, `SubstTheory`, `StrongTyping`, `EnvDeclTheory`, `PatternConfluence` | Complete port (`21,354L`): `declarative_typing961`, `typing_lemmas966`, `level_sat968`, `subst_theory969`, `strong_typing970`, `env_decl_theory971`, `pattern_confluence972` |
 | **Executable `Verify/` Soundness** | End-to-end (`10,507L`): `VerifyExpr.v`, `VerifyTypeChecker.v` (discharging `CheckerMethodsSound`), `VerifyEnvironment.v` (`state_stream_from_initial_sound`) | End-to-end (`18,834L`, 390 theorems): `verify_expr973.ml`, `verify_typechecker974.ml` (discharging `l4_checker_methods_sound967`), `verify_environment975.ml` (`l4_check_file_pure_sound975`) |
 | **Live Lean `4.36.0` Kernel Arena** | **215 / 225 PASS** (**183 / 183** non-perf incl. `init-prelude` in `1.52s`, **30 / 30** `bugs/*`, **141 / 141** `tutorial/*`, **10 / 10** `other/*`, **1 / 1** `corner-cases/*`, **32 / 42** `perf/*`; **`0` wrong verdicts, `0` declines**, `10` extreme `perf/*` timeouts at 35s) | Warm `hol-server.sh --kernel v3`: **11 / 12 PASS** on live Arena smoke suite (**6 / 6** `tutorial/*` accepts `|- verdict = 0`, **5 / 6** `bugs/*` semantic rejects `|- verdict = 1`, `axioms=3`, **`0` wrong verdicts**, `1` safe 30s timeout on `proj-non-structure`); **104 / 104** in-prover `v3` entry cases verified |
+
+---
+
+## 5. Interactive Proof Atlas Website & Cloudflare Pages Deployment
+
+This repository includes a self-contained, source-indexed **Interactive Proof Atlas** (`website/`) that lets readers explore both the big-picture 4-layer architecture and drill down through interactive proof dependency DAGs, goal-directed derivation trees, all 123 Rocq + 141 HOL Light `v3` modules, 6,700+ indexed formal symbols with line-exact GitHub links, transparent trust boundaries, and live Arena results.
+
+- **Build & verify locally** (zero third-party build dependencies — Python 3 standard library only):
+  ```sh
+  bash scripts/deploy-site.sh --build-only
+  # Or build and preview locally at http://127.0.0.1:8788/
+  bash scripts/deploy-site.sh --serve 8788
+  ```
+- **Deploy to Cloudflare Pages locally**:
+  ```sh
+  export CLOUDFLARE_ACCOUNT_ID="<your-account-id>"
+  export CLOUDFLARE_ACCOUNT_TOKEN="<your-cloudflare-pages-edit-token>"
+  bash scripts/deploy-site.sh --project lean4lean-rocq-hol --branch main
+  ```
+- **Automated CI/CD ([`.github/workflows/deploy-site.yml`](.github/workflows/deploy-site.yml))**:
+  - Runs automatically on every push to `main` (production deploy), pull request to `main` (preview deploy), and manual `workflow_dispatch`.
+  - Indexes the exact commit SHA (`scripts/build_site.py`), validates all source line anchors & DAG acyclicity (`scripts/verify_site.py`), ensures the Cloudflare Pages project exists, and deploys via `cloudflare/wrangler-action@v3` using repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_ACCOUNT_TOKEN`.
+
