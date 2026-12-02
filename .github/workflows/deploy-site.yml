@@ -119,6 +119,29 @@ jobs:
             --commit-hash=${{ steps.build.outputs.git_ref }}
             --commit-dirty=false
 
+      - name: Verify live Cloudflare Pages deployment
+        if: steps.cf_creds.outputs.available == 'true' && steps.deploy.outputs.deployment-url != ''
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          for path in "/" "/data/proof_atlas.json" "/data/theorems_index.json"; do
+            ok=0
+            for attempt in 1 2 3 4 5 6; do
+              code="$(curl -sS -o /dev/null -w '%{http_code}' "${DEPLOY_URL}${path}" || echo 000)"
+              if [[ "$code" == "200" ]]; then
+                echo "OK HTTP 200: ${DEPLOY_URL}${path}"
+                ok=1
+                break
+              fi
+              echo "Attempt ${attempt}: HTTP ${code} for ${DEPLOY_URL}${path}, retrying in 3s..."
+              sleep 3
+            done
+            if [[ "$ok" != "1" ]]; then
+              echo "ERROR: Live smoke check failed for ${DEPLOY_URL}${path}" >&2
+              exit 1
+            fi
+          done
+
       - name: Write deployment summary
         if: always()
         run: |
