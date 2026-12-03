@@ -1,11 +1,15 @@
 # Lean4Lean in Rocq and HOL Light
 
+> **Live Interactive Proof Atlas**: **[https://lean4lean-rocq-hol.pages.dev](https://lean4lean-rocq-hol.pages.dev)** — Explore the [Big Picture](https://lean4lean-rocq-hol.pages.dev/#overview), [Goal-Directed Derivation Trees](https://lean4lean-rocq-hol.pages.dev/#trees), [Interactive Proof DAG](https://lean4lean-rocq-hol.pages.dev/#graph), [Source Catalog & 6,766 Indexed Symbols](https://lean4lean-rocq-hol.pages.dev/#catalog), and [Trust Audit & Live Arena Evidence](https://lean4lean-rocq-hol.pages.dev/#audit) with commit-pinned GitHub `#L...` links.
+
 Independent, machine-verified end-to-end formalizations of the **Lean 4 kernel (`lean4lean`)** in **Rocq 9.2.0** (`Stdlib 9.1.0`) and **HOL Light 3.1.0**, spanning:
 - **Executable 13-constructor Lean 4.33/4.36 kernels** (cached Rocq native binary `build/rocq-check` and theorem-producing HOL Light `v3` fork-isolated server `scripts/hol-server.sh --kernel v3`),
 - **Complete `Theory/` declarative metatheory** (`VLevel`, `VExpr`, `VDecl`, `VEnv`, 13-rule `VIsDefEq`/`VHasType`, `LevelSat`, `SubstTheory`, `StrongTyping`, `EnvDeclTheory`, and `PatternConfluence` — typed Church–Rosser, unique typing, Kashima standardization),
-- **Complete `Verify/` kernel-to-theory soundness** (`VerifyExpr`, `VerifyTypeChecker`, `VerifyEnvironment` / `verify_expr973`, `verify_typechecker974`, `verify_environment975`), discharging `CheckerMethodsSound` end-to-end with **zero axioms** (`* Axioms: <none>` in Rocq; `AXIOMS=3`, `check_axioms ()` OK in HOL Light), and
-- **Lean Kernel Arena** live validation harnesses (`215 / 225` live Lean 4.36.0 Arena cases passing on `build/rocq-check`, `0` wrong verdicts, `0` declines; `11 / 12` live Arena smoke cases passing with closed HOL `v3` theorems `|- l4_file_verdict649 ... = 0 | 1`).
+- **Complete `Verify/` kernel-to-theory soundness** (`VerifyExpr`, `VerifyTypeChecker`, `VerifyEnvironment` / `verify_expr973`, `verify_typechecker974`, `verify_environment975`), discharging `CheckerMethodsSound` end-to-end with **zero axioms** (`* Axioms: <none>` in Rocq; `AXIOMS=3`, `check_axioms ()` OK in HOL Light),
+- **Lean Kernel Arena** live validation harnesses (`215 / 225` live Lean 4.36.0 Arena cases passing on `build/rocq-check`, `0` wrong verdicts, `0` declines; `11 / 12` live Arena smoke cases passing with closed HOL `v3` theorems `|- l4_file_verdict649 ... = 0 | 1`), and
+- **Source-Indexed Interactive Proof Atlas** deployed continuously to Cloudflare Pages at **[`lean4lean-rocq-hol.pages.dev`](https://lean4lean-rocq-hol.pages.dev)** (`6,766` theorems/lemmas/definitions across `123` Rocq + `141` HOL Light `v3` modules, verified in CI on every push and PR).
 
+- **[Live Interactive Proof Atlas (`lean4lean-rocq-hol.pages.dev`)](https://lean4lean-rocq-hol.pages.dev)**: Visual 4-layer proof architecture, interactive dependency DAGs, collapsible derivation trees (plain English ↔ verbatim Rocq/HOL signatures), full symbol search, and live Arena breakdown.
 - **[End-to-End Port Report (`END_TO_END_PORT_REPORT.md`)](END_TO_END_PORT_REPORT.md)**: Full 7-milestone implementation and verification tracker.
 - **[Honest Gap Analysis (`GAP_ANALYSIS.md`)](GAP_ANALYSIS.md)**: Subsystem-by-subsystem engineering audit comparing both ports against upstream `digama0/lean4lean`, with exact verified scope and transparent remaining boundaries.
 - **[Final Verification Report (`FINAL_REPORT.md`)](FINAL_REPORT.md)**: Architecture matrix, theorem-by-theorem inventory, and measured verification metrics.
@@ -19,11 +23,13 @@ Independent, machine-verified end-to-end formalizations of the **Lean 4 kernel (
 
 | Path | Description |
 | :--- | :--- |
-| **[`rocq/`](rocq/)** | **Rocq 9.2.0 formalization (123 Vernacular `.v` modules in [`rocq/_CoqProject`](rocq/_CoqProject))**. Contains the executable Lean 4.33/4.36 kernel (`Syntax.v`, `Universes.v`, `Checker.v`, `LookupCore.v`, `CachedChecker.v`, `Declarations.v`, `Inductive.v`, `InductiveUtils.v`, `InductiveSafety.v`, `NestedTransform.v`, `NestedAdmission.v`, `Quotient.v`, `Primitives.v`), runtime data structures (`EnvironmentIndex.v`, `DagAdmission.v`, `PersistentIndex.v`, `PersistentAdmission.v`, `QuotientTransaction.v`, `QuotientPersistentIndex.v`, `DefEqCache.v`, `FuelConfig.v`), complete `Theory/` metatheory (`SemanticModel.v`, `DeclarativeTyping.v`, `TypingLemmas.v`, `LevelSat.v`, `SubstTheory.v`, `StrongTyping.v`, `EnvDeclTheory.v`, `PatternConfluence.v`), complete `Verify/` soundness proofs (`UniverseSoundness.v`, `SubstitutionProof.v`, `InferSoundness.v`, `CheckerSoundness.v`, `VerifyExpr.v`, `VerifyTypeChecker.v`, `VerifyEnvironment.v`), and OCaml extraction (`Extract.v`, `ArenaExtract.v`). |
-| **[`hol/`](hol/)** | **HOL Light 3.1.0 formalization** (see [`hol/README.md`](hol/README.md)). Organized into [`hol/kernel_v3_complete/`](hol/kernel_v3_complete/) (**141 `hol/*.ml` modules**: canonical 13-constructor Lean 4.33/4.36 kernel, whole-file admission, `Compute` registry, quotient dependency authentication, `961`–`972` complete `Theory/` metatheory, and `973`–`975` complete `Verify/` executable soundness), [`hol/kernel_v2_full_file/`](hol/kernel_v2_full_file/), [`hol/kernel_v1_core_only/`](hol/kernel_v1_core_only/), and the 97-file baseline 9-constructor LCF checker in [`hol/*.ml`](hol/). |
-| **[`frontend/`](frontend/)** | Unverified OCaml NDJSON wire parser (`wire.ml`), topological declaration replay scheduler (`replay.ml`), Rocq native CLI entrypoint (`rocq_main.ml`, `rocq_adapter.ml`, `dag_adapter.ml`, `persistent_adapter.ml`), theorem-backed HOL Light `v3` bridge (`hol_check_v3.ml`), and legacy `v0` CLI/socket bridge (`hol_input.ml`, `hol_check.ml`, `hol_server.ml`). |
+| **[`rocq/`](rocq/)** | **Rocq 9.2.0 formalization (123 Vernacular `.v` modules, `49,707` LOC, `1,569` theorems/lemmas in [`rocq/_CoqProject`](rocq/_CoqProject))**. Contains the executable Lean 4.33/4.36 kernel (`Syntax.v`, `Universes.v`, `Checker.v`, `LookupCore.v`, `CachedChecker.v`, `Declarations.v`, `Inductive.v`, `InductiveUtils.v`, `InductiveSafety.v`, `NestedTransform.v`, `NestedAdmission.v`, `Quotient.v`, `Primitives.v`), runtime data structures (`EnvironmentIndex.v`, `DagAdmission.v`, `PersistentIndex.v`, `PersistentAdmission.v`, `QuotientTransaction.v`, `QuotientPersistentIndex.v`, `DefEqCache.v`, `FuelConfig.v`), complete `Theory/` metatheory (`SemanticModel.v`, `DeclarativeTyping.v`, `TypingLemmas.v`, `LevelSat.v`, `SubstTheory.v`, `StrongTyping.v`, `EnvDeclTheory.v`, `PatternConfluence.v`), complete `Verify/` soundness proofs (`UniverseSoundness.v`, `SubstitutionProof.v`, `InferSoundness.v`, `CheckerSoundness.v`, `VerifyExpr.v`, `VerifyTypeChecker.v`, `VerifyEnvironment.v`), and OCaml extraction (`Extract.v`, `ArenaExtract.v`). |
+| **[`hol/`](hol/)** | **HOL Light 3.1.0 formalization** (see [`hol/README.md`](hol/README.md)). Organized into [`hol/kernel_v3_complete/`](hol/kernel_v3_complete/) (**141 `hol/*.ml` modules, `57,677` LOC**: canonical 13-constructor Lean 4.33/4.36 kernel, whole-file admission, `Compute` registry, quotient dependency authentication, `961`–`972` complete `Theory/` metatheory, and `973`–`975` complete `Verify/` executable soundness with 390 proved theorems), [`hol/kernel_v2_full_file/`](hol/kernel_v2_full_file/), [`hol/kernel_v1_core_only/`](hol/kernel_v1_core_only/), and the 97-file baseline 9-constructor LCF checker in [`hol/*.ml`](hol/). |
+| **[`frontend/`](frontend/)** | Unverified OCaml NDJSON wire parser (`wire.ml`), topological declaration replay scheduler (`replay.ml`), Rocq native CLI entrypoint (`rocq_main.ml`, `rocq_adapter.ml`, `dag_adapter.ml`, `persistent_adapter.ml`), theorem-backed HOL Light `v3` bridge (`hol_check_v3.ml`), and legacy `v0` CLI/socket bridge (`hol_input.ml`, `hol_check.ml`, `hol_server.ml`) (`47` files, `6,391` LOC). |
+| **[`website/`](website/)** | Self-contained, vanilla HTML/CSS/JS **Interactive Proof Atlas** ([`index.html`](website/index.html), [`styles.css`](website/styles.css), [`app.js`](website/app.js), [`favicon.svg`](website/favicon.svg), [`_headers`](website/_headers)) deployed live at [`https://lean4lean-rocq-hol.pages.dev`](https://lean4lean-rocq-hol.pages.dev). |
+| **[`.github/workflows/`](.github/workflows/)** & **[`wrangler.toml`](wrangler.toml)** | Automated Cloudflare Pages CI/CD pipeline ([`deploy-site.yml`](.github/workflows/deploy-site.yml)) and Wrangler Pages configuration (`lean4lean-rocq-hol`, `pages_build_output_dir = "build/site"`). |
 | **[`arena/`](arena/)** | Pinned **Lean Kernel Arena** corpus manifest ([`arena/manifest.json`](arena/manifest.json)) and adversarial manifest ([`arena/adversarial/manifest.json`](arena/adversarial/manifest.json)). Note: `arena/corpus/` is gitignored and populated via tarball/acquisition scripts (§3.3). |
-| **[`scripts/`](scripts/)** | Toolchain setup, build, extraction, verification, audit, and Arena runner scripts (`setup-toolchains.sh`, `build-rocq.sh`, `audit-build.sh`, `build-hol-frontend.sh`, `test_rocq_native.py`, `test_arena.py`, `hol-check.py`, `hol-server.sh`, `toolchain-exec.sh`). |
+| **[`scripts/`](scripts/)** | Toolchain setup, proof build/audit, Arena runner, and Proof Atlas build/deploy scripts (`setup-toolchains.sh`, `build-rocq.sh`, `audit-build.sh`, `build-hol-frontend.sh`, `test_rocq_native.py`, `test_arena.py`, `hol-check.py`, `hol-server.sh`, `toolchain-exec.sh`, `build_site.py`, `verify_site.py`, `deploy-site.sh`). |
 | **[`tests/`](tests/)** | Unit, regression, differential, and Arena runner test suites. |
 | **[`docs/`](docs/)** | Design and verification documentation for Rocq ([`docs/ROCQ.md`](docs/ROCQ.md), [`docs/ROCQ_UNIVERSE_SOUNDNESS.md`](docs/ROCQ_UNIVERSE_SOUNDNESS.md), [`docs/ROCQ_DAG_RUNTIME.md`](docs/ROCQ_DAG_RUNTIME.md)) and HOL Light ([`docs/HOL_LIGHT.md`](docs/HOL_LIGHT.md), [`docs/HOL_DERIVED_LEMMAS.md`](docs/HOL_DERIVED_LEMMAS.md), [`docs/HOL_QUOTIENTS.md`](docs/HOL_QUOTIENTS.md), [`docs/HOL_SAFETY.md`](docs/HOL_SAFETY.md)). |
 
@@ -154,26 +160,56 @@ All commands use the project-local toolchain wrapper `scripts/toolchain-exec.sh`
 | **Declarative `Theory/` Metatheory** | Complete port (`14,589L`): `SemanticModel`, `DeclarativeTyping`, `TypingLemmas`, `LevelSat`, `SubstTheory`, `StrongTyping`, `EnvDeclTheory`, `PatternConfluence` | Complete port (`21,354L`): `declarative_typing961`, `typing_lemmas966`, `level_sat968`, `subst_theory969`, `strong_typing970`, `env_decl_theory971`, `pattern_confluence972` |
 | **Executable `Verify/` Soundness** | End-to-end (`10,507L`): `VerifyExpr.v`, `VerifyTypeChecker.v` (discharging `CheckerMethodsSound`), `VerifyEnvironment.v` (`state_stream_from_initial_sound`) | End-to-end (`18,834L`, 390 theorems): `verify_expr973.ml`, `verify_typechecker974.ml` (discharging `l4_checker_methods_sound967`), `verify_environment975.ml` (`l4_check_file_pure_sound975`) |
 | **Live Lean `4.36.0` Kernel Arena** | **215 / 225 PASS** (**183 / 183** non-perf incl. `init-prelude` in `1.52s`, **30 / 30** `bugs/*`, **141 / 141** `tutorial/*`, **10 / 10** `other/*`, **1 / 1** `corner-cases/*`, **32 / 42** `perf/*`; **`0` wrong verdicts, `0` declines**, `10` extreme `perf/*` timeouts at 35s) | Warm `hol-server.sh --kernel v3`: **11 / 12 PASS** on live Arena smoke suite (**6 / 6** `tutorial/*` accepts `|- verdict = 0`, **5 / 6** `bugs/*` semantic rejects `|- verdict = 1`, `axioms=3`, **`0` wrong verdicts**, `1` safe 30s timeout on `proj-non-structure`); **104 / 104** in-prover `v3` entry cases verified |
+| **Interactive Proof Atlas** | **Live at [`lean4lean-rocq-hol.pages.dev`](https://lean4lean-rocq-hol.pages.dev)** — `123` Rocq modules (`49,707L`, `1,569` theorems), `71`-module real `Require Import` DAG, commit-pinned `#L...` links | **Live at [`lean4lean-rocq-hol.pages.dev`](https://lean4lean-rocq-hol.pages.dev)** — `141` HOL `v3` modules (`57,677L`), `85`-module real `needs` DAG, **6,766 total indexed symbols** verified by `scripts/verify_site.py` + live HTTP `200` smoke check |
 
 ---
 
 ## 5. Interactive Proof Atlas Website & Cloudflare Pages Deployment
 
-This repository includes a self-contained, source-indexed **Interactive Proof Atlas** (`website/`) that lets readers explore both the big-picture 4-layer architecture and drill down through interactive proof dependency DAGs, goal-directed derivation trees, all 123 Rocq + 141 HOL Light `v3` modules, 6,700+ indexed formal symbols with line-exact GitHub links, transparent trust boundaries, and live Arena results.
+- **Live Production Site**: **[https://lean4lean-rocq-hol.pages.dev](https://lean4lean-rocq-hol.pages.dev)**
+- **Cloudflare Pages Project**: `lean4lean-rocq-hol` (configured in [`wrangler.toml`](wrangler.toml))
+- **Branch Preview Deployments**: Automatically published for every PR to `main` at `https://<branch-slug>.lean4lean-rocq-hol.pages.dev`
 
-- **Build & verify locally** (zero third-party build dependencies — Python 3 standard library only):
-  ```sh
-  bash scripts/deploy-site.sh --build-only
-  # Or build and preview locally at http://127.0.0.1:8788/
-  bash scripts/deploy-site.sh --serve 8788
-  ```
-- **Deploy to Cloudflare Pages locally**:
-  ```sh
-  export CLOUDFLARE_ACCOUNT_ID="<your-account-id>"
-  export CLOUDFLARE_ACCOUNT_TOKEN="<your-cloudflare-pages-edit-token>"
-  bash scripts/deploy-site.sh --project lean4lean-rocq-hol --branch main
-  ```
-- **Automated CI/CD ([`.github/workflows/deploy-site.yml`](.github/workflows/deploy-site.yml))**:
-  - Runs automatically on every push to `main` (production deploy), pull request to `main` (preview deploy), and manual `workflow_dispatch`.
-  - Indexes the exact commit SHA (`scripts/build_site.py`), validates all source line anchors & DAG acyclicity (`scripts/verify_site.py`), ensures the Cloudflare Pages project exists, and deploys via `cloudflare/wrangler-action@v3` using repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_ACCOUNT_TOKEN`.
+### 5.1 What You Can Explore on the Site
 
+Every theorem signature, line span, module import edge, and Arena exploit description on the site is extracted directly from this repository at build time by [`scripts/build_site.py`](scripts/build_site.py) (zero third-party build dependencies — Python 3 standard library only) and validated by [`scripts/verify_site.py`](scripts/verify_site.py):
+
+| View | Direct Link | What It Shows |
+| :--- | :--- | :--- |
+| **Big Picture** | [`#overview`](https://lean4lean-rocq-hol.pages.dev/#overview) | Verification ledger, interactive **4-layer architecture stack** (Executable Kernels → `Verify/` Soundness Bridge → `Theory/` Metatheory → Independent Zero-Axiom Audits), real defects caught via dual-prover cross-verification, and 6 flagship proof journeys. |
+| **Derivation Trees** | [`#trees`](https://lean4lean-rocq-hol.pages.dev/#trees) | 6 expandable backward-chaining proof blueprints (*File & Stream Soundness*, *TypeChecker Soundness*, *12-Ctor Translation & `VEnvSound`*, *Typed Church–Rosser & Unique Typing*, *Quotients & Inductives*, *Universe Theory & `LevelSat`*) with a one-click toggle between **Simple View (Plain English)** and **Detailed Formal View (Verbatim Rocq & HOL Signatures)** plus global **Both / Rocq / HOL** lens. |
+| **Proof DAG** | [`#graph`](https://lean4lean-rocq-hol.pages.dev/#graph) | Interactive layered SVG dependency graph with pan/zoom and transitive premise/dependent highlighting across the **19-unit Conceptual Blueprint**, the real **71-module Rocq `Require Import` DAG**, and the real **85-module HOL Light `v3` `needs` DAG**, paired with a slide-over Source Inspector Drawer. |
+| **Source Catalog** | [`#catalog`](https://lean4lean-rocq-hol.pages.dev/#catalog) | Side-by-side upstream [`digama0/lean4lean`](https://github.com/digama0/lean4lean/tree/8223d223ed98661882e95d9d6a7126df7097cd76) parity matrix, expandable browser for all `311` files (`123` Rocq + `141` HOL `v3` + `47` frontend), and instant search (`/` or `⌘K`) over all **6,766** extracted formal symbols with commit-pinned `#L...` links. |
+| **Audit & Arena** | [`#audit`](https://lean4lean-rocq-hol.pages.dev/#audit) | Trust boundary breakdown (machine-checked zero-axiom core vs trusted foundations vs unverified OCaml frontend), transparent scope notes from [`GAP_ANALYSIS.md`](GAP_ANALYSIS.md), copyable local audit commands, live Lean `4.36.0` Arena breakdown (`215/225` Rocq + `11/12` HOL `v3`), searchable soundness bug showcase from [`arena/manifest.json`](arena/manifest.json), and 7-milestone commit timeline. |
+
+### 5.2 Local Build, Integrity Check, Preview & Manual Deploy
+
+1. **Build & verify locally into `build/site/`** (validates exact module counts `123` Rocq + `141` HOL `v3`, DAG acyclicity, valid URLs, and that all `6,766` source line spans exist within `[1, line_count]`):
+   ```sh
+   bash scripts/deploy-site.sh --build-only
+   ```
+2. **Build, verify, and preview locally** (serves `build/site/` on `http://127.0.0.1:8788/`):
+   ```sh
+   bash scripts/deploy-site.sh --serve 8788
+   ```
+3. **Deploy manually to Cloudflare Pages**:
+   ```sh
+   export CLOUDFLARE_ACCOUNT_ID="<your-cloudflare-account-id>"
+   export CLOUDFLARE_ACCOUNT_TOKEN="<your-cloudflare-pages-edit-token>" # or CLOUDFLARE_API_TOKEN
+   bash scripts/deploy-site.sh --project lean4lean-rocq-hol --branch main
+   ```
+   [`scripts/deploy-site.sh`](scripts/deploy-site.sh) automatically creates the Cloudflare Pages project via the Cloudflare REST API if it does not yet exist (`production_branch: main`) and publishes `build/site` via `npx wrangler@4 pages deploy`.
+
+### 5.3 Automated GitHub Actions CI/CD Pipeline
+
+[`.github/workflows/deploy-site.yml`](.github/workflows/deploy-site.yml) runs automatically on:
+- **`push` to `main`** — rebuilds with exact commit SHA (`github.sha`) and publishes production to **[`https://lean4lean-rocq-hol.pages.dev`](https://lean4lean-rocq-hol.pages.dev)**,
+- **`pull_request` targeting `main`** — builds, verifies, and publishes a branch preview deployment (`https://<branch-slug>.lean4lean-rocq-hol.pages.dev`), and
+- **`workflow_dispatch`** — manual trigger with optional `project_name` override.
+
+Each CI run executes five verification & deployment gates in order:
+1. `python3 scripts/build_site.py --out build/site --git-ref "<commit-sha>"` — generates `data/proof_atlas.json` and `data/theorems_index.json` pinned to the exact commit SHA.
+2. `python3 scripts/verify_site.py --site build/site` — enforces exact module counts, DAG acyclicity, and valid file/line spans for every symbol.
+3. `bash scripts/audit-build.sh --self-test` — confirms repository escape-scanner compatibility.
+4. Idempotent Cloudflare Pages project check/creation + `cloudflare/wrangler-action@v3` deployment using GitHub repository secrets **`CLOUDFLARE_ACCOUNT_ID`** and **`CLOUDFLARE_ACCOUNT_TOKEN`** (with `CLOUDFLARE_API_TOKEN` fallback and optional `vars.CF_PAGES_PROJECT` override).
+5. Post-deploy live HTTP `200` smoke verification against `/`, `/data/proof_atlas.json`, and `/data/theorems_index.json`, writing the live URLs into the GitHub Actions Step Summary.
