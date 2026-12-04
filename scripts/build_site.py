@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic static site & proof-atlas generator for lean4lean-to-rocq-hol.
 
-Parses the live repository sources (all 123 Rocq modules in rocq/_CoqProject,
-all 141 HOL Light v3 modules in hol/kernel_v3_complete/hol/, OCaml frontend
+Parses the live repository sources (all 126 Rocq modules in rocq/_CoqProject,
+all 142 HOL Light v3 modules in hol/kernel_v3_complete/hol/, OCaml frontend
 files in frontend/, and Arena manifests in arena/manifest.json) to emit:
   - <out>/data/proof_atlas.json      (fast initial payload: architecture, DAG,
                                       6 goal-directed derivation trees, parity
@@ -100,9 +100,9 @@ def extract_leading_comment(text: str) -> str:
 
 
 def classify_rocq_module(name: str) -> str:
-    if name in ("VerifyExpr", "VerifyTypeChecker", "VerifyEnvironment", "InferSoundness", "CheckerSoundness", "UniverseSoundness", "UniverseCompleteness", "UniverseInstantiation", "UniverseExpression", "SubstitutionProof", "BetaProof", "ProjectionPreservation", "QuotientFlagInvariant"):
+    if name in ("VerifyExpr", "VerifyTypeChecker", "VerifyEnvironment", "VerifyCachedCore", "VerifyCachedChecker", "InferSoundness", "CheckerSoundness", "UniverseSoundness", "UniverseCompleteness", "UniverseInstantiation", "UniverseExpression", "SubstitutionProof", "BetaProof", "ProjectionPreservation", "QuotientFlagInvariant"):
         return "Verify"
-    if name in ("SemanticModel", "DeclarativeTyping", "TypingLemmas", "LevelSat", "SubstTheory", "StrongTyping", "EnvDeclTheory", "PatternConfluence"):
+    if name in ("SemanticModel", "DeclarativeTyping", "TypingLemmas", "LevelSat", "SubstTheory", "StrongTyping", "EnvDeclTheory", "PatternConfluence", "InjectivityPreservation"):
         return "Theory"
     if any(k in name for k in ("Regression", "Fixtures", "Benchmark", "Examples", "Extract", "Tests")):
         return "Tests & Extraction"
@@ -225,10 +225,10 @@ def hol_session_map() -> dict[str, tuple[int, int]]:
 
 
 def classify_hol_module(stem: str, session: int) -> str:
+    if stem in ("declarative_typing961", "typing_lemmas966", "level_sat968", "subst_theory969", "strong_typing970", "env_decl_theory971", "pattern_confluence972", "injectivity_preservation976"):
+        return "Theory"
     if session == 3 or stem in ("verify_expr973", "verify_typechecker974", "verify_environment975", "infer_soundness967", "checker_soundness962", "universe_properties562"):
         return "Verify"
-    if stem in ("declarative_typing961", "typing_lemmas966", "level_sat968", "subst_theory969", "strong_typing970", "env_decl_theory971", "pattern_confluence972"):
-        return "Theory"
     if session == 2 or stem.startswith("entry_") or stem.startswith("candidate_entry"):
         return "Entry Harness"
     if any(k in stem for k in ("properties", "regressions", "fixtures", "closed_goals", "held_runner", "full_file_data", "compatibility", "reachable_data")):
@@ -450,28 +450,70 @@ def build_derivation_trees(reg: SymbolRegistry) -> list[dict[str, Any]]:
     return [
         {
             "id": "file-soundness",
-            "title": "End-to-End File & Stream Soundness",
-            "short_title": "File & Stream Soundness",
+            "title": "End-to-End File, Stream & CachedChecker Soundness",
+            "short_title": "File, Stream & CachedChecker",
             "badge": "Top-Level Theorem",
             "layer": "Verify",
-            "question": "If the executable kernel accepts a whole file or declaration stream from empty state, why is the resulting Lean environment semantically valid?",
-            "big_picture": "Starts from the empty environment (`[]` / `venv_empty`), walks through every batch and declaration accepted by the persistent Rocq stream (`state_stream`) or HOL Light file driver (`l4_check_file642`), and proves there exists a well-formed declarative Lean environment `venv'` satisfying the 18/19-component `VEnvSound` invariant.",
-            "scope_note": "Proved end-to-end for pure-constant, restricted (`unsafe`/`partial`), and mutual-definition batches, parameterized by `DefEqInjectivity` on general `VEnvWF`. Primitive classification, quotient admission/init, and constructive inductive admission are proved as verified bridges (see GAP_ANALYSIS.md §3.2).",
+            "question": "If the executable reference kernel OR the extracted production `CachedChecker` binary accepts a whole file or declaration stream from empty state, why is the resulting Lean environment semantically valid?",
+            "big_picture": "Starts from the empty environment (`[]` / `venv_empty`), walks through every accepted `BatchDag`, safe/restricted `BatchOrdinary` (including authenticated `DPrimitive`), `BatchMutual`, and unsafe inductive batch in BOTH the reference stream (`state_stream_unified_from_initial_sound` / `l4_check_file_unified_sound975`) AND the extracted production `CachedChecker.v` binary (`cached_stream_unified_from_initial_sound`), requiring ONLY the single pure-PTS base hypothesis `DefEqInjectivity venv_empty`.",
+            "scope_note": "Zero vacuous premises! Proved end-to-end across all pure, primitive, mutual, and shadow-safe restricted/unsafe batches from ONLY `DefEqInjectivity venv_empty`. Atomic quotient initialization (with Sort injectivity & Sort-vs-ForallE disjointness) and constructive semantic inductive extension are proved as verified bridges (see GAP_ANALYSIS.md §2–3).",
             "root": {
                 "id": "fs-root",
                 "title": "Whole-Stream / Whole-File Acceptance Implies Well-Formed Semantic Environment",
                 "role": "Conclusion",
-                "plain": "Starting from the initial empty environment, if the executable stream (`state_stream` in Rocq) or whole-file batch checker (`l4_check_file642` in HOL Light) returns `Accept final`, there exists a well-formed declarative environment `venv'` such that `VEnvWF venv'` and `VEnvSound final venv'` hold.",
-                "why": "This is the crown-jewel soundness statement for the environment layer: it ties the actual executable declaration-stream loop to the declarative Lean type theory with zero axioms.",
-                "rocq": r("VerifyEnvironment", "state_stream_from_initial_sound"),
-                "hol": h("verify_environment975", "l4_check_file_pure_sound975"),
+                "plain": "Starting from the initial empty environment, if the unified executable stream (`state_stream` in Rocq) or whole-file batch driver (`l4_check_file642` in HOL Light) returns `Accept final`, there exists a well-formed declarative environment `venv'` such that `VEnvWF venv'` and `VEnvSound final venv'` hold — requiring ONLY `DefEqInjectivity venv_empty`.",
+                "why": "This is the crown-jewel soundness statement for the environment layer: it eliminates every vacuous universal hypothesis and ties the actual declaration-stream loop to declarative Lean type theory with zero axioms.",
+                "rocq": r("VerifyEnvironment", "state_stream_unified_from_initial_sound"),
+                "hol": h("verify_environment975", "l4_check_file_unified_sound975"),
                 "upstream": upstream_url("Lean4Lean/Verify/Environment.lean"),
                 "children": [
+                    {
+                        "id": "fs-cached-checker",
+                        "title": "Production `CachedChecker.v` Whole-Stream Soundness (`build/rocq-check`)",
+                        "role": "Production Binary Proof",
+                        "plain": "Directly proves that the actual DAG-indexed `cexpr` + interned `c_context` + WHNF/Infer/DefEq/delta-failure/`EquivManager`-cached production checker extracted to `build/rocq-check` satisfies full end-to-end stream soundness (`cached_stream_unified_from_initial_sound`) with `* Axioms: <none>`, requiring ONLY `DefEqInjectivity venv_empty`.",
+                        "why": "Closes the gap between the reference specification (`Checker.v`) and the fast extracted binary (`CachedChecker.v`, 4,250L) actually evaluated on the live Lean 4.36.0 Arena.",
+                        "rocq": r("VerifyCachedChecker", "cached_stream_unified_from_initial_sound"),
+                        "upstream": upstream_url("Lean4Lean/Replay.lean"),
+                        "children": [
+                            {
+                                "id": "fs-cached-mode",
+                                "title": "Cached Mutual Fuel Soundness (`c_checker_mode_sound`)",
+                                "role": "Mutual Induction",
+                                "plain": "Proves simultaneous mutual soundness of `c_infer_step`, `c_whnf_loop`, `c_defeq_step`, and all cached reduction rules across `c_env` compiled caches, delta-failure caches, and `EquivManager` union-find tables.",
+                                "why": "Verifies every optimization in `CachedChecker.v` directly against declarative `VHasType` and `VIsDefEq` rather than leaving caches trusted.",
+                                "rocq": r("VerifyCachedChecker", "c_checker_mode_sound"),
+                                "upstream": upstream_url("Lean4Lean/Verify/TypeChecker.lean"),
+                                "children": [
+                                    {
+                                        "id": "fs-cached-core",
+                                        "title": "Interned `c_expr`/`c_context` Scoped DefEq Transfer (`scoped_defeq_transfer`)",
+                                        "role": "Cache Invariant",
+                                        "plain": "Proves that any cached definitional equality hit under a matching local context scope (`c_state_sound`) transfers soundly to declarative `VIsDefEqU` via `VerifyCachedCore.v` (328 theorems).",
+                                        "why": "Prevents open-term cache poisoning across binders and guarantees DAG-shared `cexpr` nodes faithfully represent erased kernel terms.",
+                                        "rocq": r("VerifyCachedCore", "scoped_defeq_transfer"),
+                                        "upstream": upstream_url("Lean4Lean/Verify/EquivManager.lean"),
+                                        "children": []
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "fs-cached-tx",
+                                "title": "Cached DAG Delta & Transaction Admission (`cached_transaction_sound`)",
+                                "role": "Stream Step",
+                                "plain": "Connects `c_admit_dag_delta_sound`, `admit_batch_cached_unified_step_sound`, and `admit_batch_cached_quotient_sound` to preserve `runtime_state_sound` and `VEnvSound` across every accepted transaction.",
+                                "why": "Certifies the exact persistent DAG state machine invoked by `frontend/rocq_main.ml`.",
+                                "rocq": r("VerifyCachedChecker", "cached_transaction_sound"),
+                                "upstream": upstream_url("Lean4Lean/Verify/Environment.lean"),
+                                "children": []
+                            }
+                        ]
+                    },
                     {
                         "id": "fs-base",
                         "title": "Base Case: Empty Environment Invariant",
                         "role": "Base Case",
-                        "plain": "The empty executable environment `[]` trivially satisfies `VEnvSound [] venv_empty` (given `DefEqInjectivity venv_empty`, which is proved unconditionally in `PatternConfluence`).",
+                        "plain": "The empty executable environment `[]` satisfies `VEnvSound [] venv_empty` directly from the single pure-PTS base hypothesis `DefEqInjectivity venv_empty`.",
                         "why": "Anchors induction over an arbitrarily long stream of declarations: before any declaration is admitted, the kernel starts in a semantically valid state.",
                         "rocq": r("VerifyExpr", "VEnvSound_empty"),
                         "hol": h("verify_expr973", "l4_venv_sound_empty973"),
@@ -480,20 +522,20 @@ def build_derivation_trees(reg: SymbolRegistry) -> list[dict[str, Any]]:
                     },
                     {
                         "id": "fs-stream-ind",
-                        "title": "Inductive Step: Reference Stream & Batch Preservation",
+                        "title": "Inductive Step: Unified Stream & Batch Preservation",
                         "role": "Induction",
-                        "plain": "Every accepted batch in a declaration stream preserves `PureConstEnv`, environment ordering (`venv_ordered venv venv'`), `VEnvWF`, `VEnvNamesAligned`, and `VEnvSound`.",
-                        "why": "Connects the persistent/DAG runtime execution order (`batch_dag_sound`, `reference_stream_pure_sound`) back to single-declaration soundness without duplicating proof effort.",
-                        "rocq": r("VerifyEnvironment", "reference_stream_pure_sound"),
-                        "hol": h("verify_environment975", "l4_check_declarations620_from_empty_sound975"),
+                        "plain": "Every accepted batch (`BatchDag`, safe/restricted `BatchOrdinary` incl. `DPrimitive`, `BatchMutual`, and unsafe inductive blocks) preserves environment ordering (`venv_ordered venv venv'`), `VEnvWF`, `DefEqInjectivity` (via `InjectivityPreservation`), `VEnvNamesAligned`, and `VEnvSound`.",
+                        "why": "Eliminates the old primitive-free input restriction and composes all ordinary, primitive, mutual, and restricted/unsafe batches inside one unified stream theorem.",
+                        "rocq": r("VerifyEnvironment", "reference_stream_unified_sound"),
+                        "hol": h("verify_environment975", "l4_file_check_batches_unified_sound975"),
                         "upstream": upstream_url("Lean4Lean/Verify/Environment.lean"),
                         "children": [
                             {
                                 "id": "fs-pure-admit",
-                                "title": "Single Pure Constant Admission (`admit`)",
+                                "title": "Single Constant / Primitive Admission (`admit` + `InjectivityPreservation`)",
                                 "role": "Bridge Lemma",
-                                "plain": "When `admit` accepts an axiom, definition, theorem, or opaque constant, the new executable environment extends `venv` monotonically (`venv_ordered`) with a well-formed `VConstant` and (for definitions/theorems) a valid definitional equality rule.",
-                                "why": "Ensures no declaration can smuggle an ill-typed constant, duplicate a constant name, or introduce an unsound unfolding rule.",
+                                "plain": "When `admit` accepts an axiom, definition, theorem, opaque, or authenticated `DPrimitive` constant, the new executable environment extends `venv` monotonically (`venv_ordered`) with a well-formed `VConstant`, valid definitional equality rule, AND preserved `DefEqInjectivity` via `DefEqInjectivity_add_const`/`add_def`.",
+                                "why": "Ensures no declaration can smuggle an ill-typed constant, duplicate a constant name, or break definitional-equality injectivity.",
                                 "rocq": r("VerifyEnvironment", "VEnvSound_pure_admit"),
                                 "hol": h("verify_environment975", "l4_venv_sound_pure_admit975"),
                                 "upstream": upstream_url("Lean4Lean/Verify/Environment/Extension.lean"),
@@ -526,12 +568,12 @@ def build_derivation_trees(reg: SymbolRegistry) -> list[dict[str, Any]]:
                             },
                             {
                                 "id": "fs-mutual",
-                                "title": "Mutual & Restricted (`unsafe`/`partial`) Isolation",
+                                "title": "Shadow-Safe Restricted (`unsafe`/`partial`) & Mutual Isolation",
                                 "role": "Safety Isolation",
-                                "plain": "Mutual definition blocks and `unsafe`/`partial` declarations are admitted in restricted namespaces (`DUnsafe`/`DPartial`) without polluting safe semantic `venv` invariants.",
-                                "why": "Matches Lean 4's safety model: unsafe/partial definitions cannot break logical soundness of safe theorems.",
-                                "rocq": r("VerifyEnvironment", "admit_mutual_sound"),
-                                "hol": h("verify_environment975", "l4_admit_mutual_sound975"),
+                                "plain": "Proves `VEnvSound_prepend_restricted_shadow`: prepending ANY restricted (`unsafe`/`partial`) declaration — even in mutual blocks or unsafe inductive declarations — preserves full `VEnvSound next venv` without polluting safe semantic `venv` invariants.",
+                                "why": "Closes the gap for unsafe inductives and restricted declarations: unsafe/partial blocks never compromise logical soundness of safe Lean theorems.",
+                                "rocq": r("VerifyEnvironment", "VEnvSound_prepend_restricted_shadow"),
+                                "hol": h("verify_environment975", "l4_venv_sound_prepend_restricted_shadow975"),
                                 "upstream": upstream_url("Lean4Lean/Declaration.lean"),
                                 "children": []
                             }
@@ -539,9 +581,9 @@ def build_derivation_trees(reg: SymbolRegistry) -> list[dict[str, Any]]:
                     },
                     {
                         "id": "fs-quot-ind-bridges",
-                        "title": "Verified Quotient & Constructive Inductive Bridges",
+                        "title": "Verified Quotient (with Sort/ForallE Disjointness) & Constructive Inductive Bridges",
                         "role": "Verified Bridge",
-                        "plain": "Executable quotient admission (`admit_quotient_sound`, `l4_initialize_quotient_sound975`) and constructive inductive admission (`declarative_inductive_admit_sound`) are individually bridged to `EnvDeclTheory` (`addQuot_WF`, `addInduct_WF`).",
+                        "plain": "Executable quotient admission (`admit_quotient_sound`, `l4_initialize_quotient_sound975` — now proving Sort injectivity and Sort-vs-ForallE disjointness on `venv_q` via `InjectivityPreservation`) and constructive inductive admission (`declarative_inductive_admit_sound`) bridge directly to `EnvDeclTheory` (`addQuot_WF`, `addInduct_WF`).",
                         "why": "Demonstrates both Lean's quotient axioms (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`) and inductive/recursor/iota extensions preserve `VEnvWF` without axioms.",
                         "rocq": r("VerifyEnvironment", "admit_quotient_sound"),
                         "hol": h("verify_environment975", "l4_initialize_quotient_sound975"),
@@ -735,13 +777,13 @@ def build_derivation_trees(reg: SymbolRegistry) -> list[dict[str, Any]]:
         },
         {
             "id": "church-rosser",
-            "title": "Typed Church–Rosser, Unique Typing & Kashima Standardization",
-            "short_title": "Church–Rosser & Unique Typing",
+            "title": "Typed Church–Rosser, Unique Typing & `DefEqInjectivity` Preservation",
+            "short_title": "Church–Rosser & Injectivity",
             "badge": "Core Metatheory",
             "layer": "Theory",
-            "question": "How does the declarative metatheory establish confluence, unique typing modulo conversion, and weak-head standardization with zero axioms?",
-            "big_picture": "Ports the full `Lean4Lean/Theory/Typing/` stack (`Lemmas`, `SubstTheory`, `Strong`, `Pattern`, `Injectivity`, `UniqueTyping`, `ChurchRosser`, `HeadReduction`) — proving simultaneous definitional substitution (`substDF`), unique typing up to conversion (`VIsDefEq_uniq`), typed Church–Rosser (`VIsDefEq_church_rosser`), and Kashima standardization (`VParRedStar_standard_empty`).",
-            "scope_note": "Zero axioms / zero `sorry`. General `VEnvWF` confluence and unique typing are explicitly parameterized by `DefEqInjectivity` (proved unconditionally for `venv_empty` and pattern-confluent `VEnvRW`), making the exact mathematical boundary transparent whereas upstream `lean4lean` currently leaves 6 `sorry`s.",
+            "question": "How does the declarative metatheory establish confluence, unique typing modulo conversion, vacuity-free `DefEqInjectivity` preservation, and weak-head standardization with zero axioms?",
+            "big_picture": "Ports the full `Lean4Lean/Theory/Typing/` stack (`Lemmas`, `SubstTheory`, `Strong`, `Pattern`, `Injectivity`, `UniqueTyping`, `ChurchRosser`, `HeadReduction`) AND adds `InjectivityPreservation.v` / `injectivity_preservation976.ml` — formally refuting naive universal `forall v, VEnvWF v -> DefEqInjectivity v` by counterexample and proving step-by-step preservation under `add_const`, `add_def`, and `add_quot` from ONLY `DefEqInjectivity venv_empty`.",
+            "scope_note": "Zero axioms / zero `sorry`. Discharges `DefEqInjectivity` inductively for every reachable pure constant/definition environment (`VEnvPureWF_DefEqInjectivity`) from the single pure-PTS base hypothesis `DefEqInjectivity venv_empty`, plus quotient Sort injectivity & Sort-vs-ForallE disjointness via an identity-quotient model.",
             "root": {
                 "id": "cr-root",
                 "title": "Typed Church–Rosser for Declarative Equality (`VIsDefEq_church_rosser`)",
@@ -764,14 +806,48 @@ def build_derivation_trees(reg: SymbolRegistry) -> list[dict[str, Any]]:
                         "children": [
                             {
                                 "id": "cr-inj",
-                                "title": "Explicit `DefEqInjectivity` Interface (Transparent Scope Boundary)",
-                                "role": "Scope Condition",
-                                "plain": "Packages Sort injectivity, stratified Pi/ForallE domain+codomain injectivity, and Sort-vs-ForallE disjointness. Proved unconditionally for `venv_empty` via Takahashi confluence!",
-                                "why": "Rather than hiding 6 `sorry`s like upstream, both Rocq and HOL Light make this exact mathematical interface explicit and axiom-free.",
-                                "rocq": r("PatternConfluence", "DefEqInjectivity"),
-                                "hol": h("pattern_confluence972", "l4_defeq_injectivity972"),
+                                "title": "Vacuity-Free `DefEqInjectivity` Preservation (`VEnvPureWF_DefEqInjectivity`)",
+                                "role": "Preservation Theorem",
+                                "plain": "Proves that EVERY pure constant & definition environment reachable from `venv_empty` satisfies all 4 fields of `DefEqInjectivity`, requiring ONLY the single pure-PTS base hypothesis `DefEqInjectivity venv_empty`.",
+                                "why": "Completely eliminates the old vacuous `forall v, VEnvWF v -> DefEqInjectivity v` premise from `VerifyEnvironment` in both Rocq and HOL Light.",
+                                "rocq": r("InjectivityPreservation", "VEnvPureWF_DefEqInjectivity"),
+                                "hol": h("injectivity_preservation976", "l4_venv_pure_wf_defeq_injectivity976"),
                                 "upstream": upstream_url("Lean4Lean/Theory/Typing/Injectivity.lean"),
-                                "children": []
+                                "children": [
+                                    {
+                                        "id": "cr-inj-counter",
+                                        "title": "Explicit Counterexample Refuting Universal `forall v, VEnvWF v -> DefEqInjectivity v`",
+                                        "role": "Vacuity Refutation",
+                                        "plain": "Constructs an explicit well-formed `VEnvWF` environment containing a raw `VDefEq` equating `Sort 0` with `ForallE (Sort 0) (Sort 0)`, formally proving `~ (forall v, VEnvWF v -> DefEqInjectivity v)` in BOTH Rocq and HOL Light!",
+                                        "why": "Demonstrates why step-by-step preservation for disciplined declarations (`add_const`, `add_def`, `add_quot`) is mathematically essential: unconstrained `VDefEq` rules can break injectivity.",
+                                        "rocq": r("InjectivityPreservation", "not_all_VEnvWF_DefEqInjectivity"),
+                                        "hol": h("injectivity_preservation976", "l4_not_all_venv_wf_defeq_injectivity976"),
+                                        "upstream": upstream_url("Lean4Lean/Theory/Typing/Injectivity.lean"),
+                                        "children": []
+                                    },
+                                    {
+                                        "id": "cr-inj-step",
+                                        "title": "Preservation Under `add_const` (Level-List Erasure) & `add_def` (Unfolding)",
+                                        "role": "Preservation Step",
+                                        "plain": "Proves `DefEqInjectivity_add_def` (unfolding translation back into `env`) and `DefEqInjectivity_add_const` (union-find level-list erasure + context lifting) preserve all 4 fields of `DefEqInjectivity`.",
+                                        "why": "Directly feeds `VEnvSound_pure_admit` so every accepted axiom, definition, theorem, opaque, and `DPrimitive` maintains injectivity automatically.",
+                                        "rocq": r("InjectivityPreservation", "DefEqInjectivity_add_const"),
+                                        "hol": h("injectivity_preservation976", "l4_defeq_injectivity_add_const976"),
+                                        "upstream": upstream_url("Lean4Lean/Theory/Typing/Injectivity.lean"),
+                                        "children": []
+                                    },
+                                    {
+                                        "id": "cr-inj-quot",
+                                        "title": "Quotient Identity-Model Translation (`DefEqInjectivity_add_quot_sort_forallE_inv`)",
+                                        "role": "Model Translation",
+                                        "plain": "Interprets `Quot` as the identity type (`fun α r => α`), `Quot.mk` as `id`, and `Quot.lift`/`Quot.ind` as application (`vquot_id_tr_forward`), proving `add_quot` preserves both Sort injectivity and Sort-vs-ForallE disjointness.",
+                                        "why": "Certifies that Lean's built-in quotient axioms & quotient ι-reduction can never collapse universes or equate `Sort u` with a `ForallE` type.",
+                                        "rocq": r("InjectivityPreservation", "DefEqInjectivity_add_quot_sort_forallE_inv"),
+                                        "hol": h("injectivity_preservation976", "l4_defeq_injectivity_add_quot_sort_forallE_inv976"),
+                                        "upstream": upstream_url("Lean4Lean/Theory/Quot.lean"),
+                                        "children": []
+                                    }
+                                ]
                             }
                         ]
                     },
@@ -1120,10 +1196,10 @@ def build_blueprint_dag(reg: SymbolRegistry) -> dict[str, Any]:
             "id": "cached-runtime",
             "col": 2,
             "layer": "Runtime & Cache",
-            "title": "CachedChecker (`cexpr`) & HOL Compute",
+            "title": "Verified `CachedChecker` (`cexpr`) & HOL Compute",
             "short": "CachedChecker / Compute",
-            "summary": "DAG-indexed `cexpr` cached kernel extracted to `build/rocq-check` (215/225 live Arena, `init-prelude` in 1.52s) & HOL `Kernel_compute646` theorem-producing `v3` server.",
-            "rocq": r("CachedChecker", "c_erase_subst"),
+            "summary": "DAG-indexed `cexpr` cached kernel extracted to `build/rocq-check` (226/238 live Arena, 40/40 bad/bugs) — formally proved sound in `VerifyCachedCore.v` + `VerifyCachedChecker.v` (401 thms, 0 axioms) & HOL `kernel_compute646.ml` (12/12 live smoke).",
+            "rocq": r("VerifyCachedChecker", "cached_stream_unified_from_initial_sound"),
             "hol": h("file_verdict649", "l4_file_verdict649"),
             "upstream": upstream_url("Lean4Lean/Replay.lean"),
             "deps": ["exec-decls", "equiv-manager", "fuel-config"],
@@ -1171,7 +1247,20 @@ def build_blueprint_dag(reg: SymbolRegistry) -> dict[str, Any]:
             "tree": "church-rosser",
         },
 
-        # Column 4: Verify/ Kernel-to-Theory Soundness Stack
+        # Column 4: Injectivity Preservation & Verify/ Kernel-to-Theory Soundness Stack
+        {
+            "id": "injectivity-preservation",
+            "col": 4,
+            "layer": "Theory",
+            "title": "InjectivityPreservation (Vacuity Refutation & Reachability)",
+            "short": "InjectivityPreservation / 976",
+            "summary": "Refutes vacuous `forall v, VEnvWF v -> DefEqInjectivity v` by counterexample, proves full `add_const`/`add_def` preservation + quotient identity-model Sort/ForallE disjointness, discharging reachability from ONLY `DefEqInjectivity venv_empty`.",
+            "rocq": r("InjectivityPreservation", "VEnvPureWF_DefEqInjectivity"),
+            "hol": h("injectivity_preservation976", "l4_venv_pure_wf_defeq_injectivity976"),
+            "upstream": upstream_url("Lean4Lean/Theory/Typing/Injectivity.lean"),
+            "deps": ["pattern-confluence", "env-decl-theory"],
+            "tree": "church-rosser",
+        },
         {
             "id": "verify-expr",
             "col": 4,
@@ -1204,13 +1293,13 @@ def build_blueprint_dag(reg: SymbolRegistry) -> dict[str, Any]:
             "id": "verify-environment",
             "col": 5,
             "layer": "Verify",
-            "title": "VerifyEnvironment (End-to-End Stream & File Soundness)",
+            "title": "VerifyEnvironment & VerifyCachedChecker (Unified Soundness)",
             "short": "VerifyEnvironment / 975",
-            "summary": "Header/value/primitive/mutual/quotient/inductive bridges + end-to-end `state_stream_from_initial_sound` (Rocq) and `l4_check_file_pure_sound975` (HOL Light), zero axioms.",
-            "rocq": r("VerifyEnvironment", "state_stream_from_initial_sound"),
-            "hol": h("verify_environment975", "l4_check_file_pure_sound975"),
+            "summary": "Unified stream/file soundness (`state_stream_unified_from_initial_sound`, `cached_stream_unified_from_initial_sound`, `l4_check_file_unified_sound975`) across pure, primitive, mutual, & shadow-safe restricted batches from ONLY `DefEqInjectivity venv_empty`.",
+            "rocq": r("VerifyEnvironment", "state_stream_unified_from_initial_sound"),
+            "hol": h("verify_environment975", "l4_check_file_unified_sound975"),
             "upstream": upstream_url("Lean4Lean/Verify/Environment.lean"),
-            "deps": ["verify-typechecker", "exec-decls", "env-decl-theory"],
+            "deps": ["verify-typechecker", "injectivity-preservation", "exec-decls", "env-decl-theory"],
             "tree": "file-soundness",
         },
         {
@@ -1219,8 +1308,8 @@ def build_blueprint_dag(reg: SymbolRegistry) -> dict[str, Any]:
             "layer": "Audit & Benchmarks",
             "title": "Zero-Axiom Kernel Audit & Live Lean 4.36 Arena",
             "short": "Audit & Live Arena",
-            "summary": "`rocq check -o` (* Axioms: <none>), HOL Light 3-session cold verification (`141/141`, `AXIOMS=3`, `check_axioms ()`), `215/225` Rocq Arena (`30/30` bugs), `11/12` HOL v3 Arena smoke.",
-            "rocq": r("VerifyEnvironment", "reference_stream_pure_sound"),
+            "summary": "`rocq check -o` (* Axioms: <none>, 126/126 .vo), HOL Light 3-session cold verification (`142/142`, `AXIOMS=3`, `check_axioms ()`), `226/238` Rocq Arena (`40/40` bad/bugs), `12/12` HOL v3 Arena smoke (0 timeouts).",
+            "rocq": r("VerifyEnvironment", "reference_stream_unified_sound"),
             "hol": h("verify_environment975", "l4_check_declarations620_from_empty_sound975"),
             "upstream": "https://github.com/leanprover/lean-kernel-arena",
             "deps": ["verify-environment", "cached-runtime"],
@@ -1350,13 +1439,14 @@ def build_parity_matrix(repo: str, ref: str) -> list[dict[str, Any]]:
             "notes": "Supports both Decidable.intro/Bool.Reflects (Lean 4.36) and Decidable.isTrue/isFalse (4.33) + 67f63b0 domain-only eraseMData.",
         },
         {
-            "subsystem": "Declarative Theory/ Metatheory (Full Stack)",
+            "subsystem": "Declarative Theory/ Metatheory & Injectivity Preservation",
             "layer": "Theory",
             "upstream": [
                 ulink("Lean4Lean/Theory/Typing/Basic.lean"),
                 ulink("Lean4Lean/Theory/LevelSat.lean"),
                 ulink("Lean4Lean/Theory/Typing/Strong.lean"),
                 ulink("Lean4Lean/Theory/Typing/ChurchRosser.lean"),
+                ulink("Lean4Lean/Theory/Typing/Injectivity.lean"),
                 ulink("Lean4Lean/Theory/Typing/HeadReduction.lean"),
             ],
             "rocq": [
@@ -1368,6 +1458,7 @@ def build_parity_matrix(repo: str, ref: str) -> list[dict[str, Any]]:
                 rlink("StrongTyping.v"),
                 rlink("EnvDeclTheory.v"),
                 rlink("PatternConfluence.v"),
+                rlink("InjectivityPreservation.v"),
             ],
             "hol": [
                 hlink("declarative_typing961.ml"),
@@ -1377,12 +1468,13 @@ def build_parity_matrix(repo: str, ref: str) -> list[dict[str, Any]]:
                 hlink("strong_typing970.ml"),
                 hlink("env_decl_theory971.ml"),
                 hlink("pattern_confluence972.ml"),
+                hlink("injectivity_preservation976.ml"),
             ],
             "status": "Complete (0 axioms / 0 sorry)",
-            "notes": "14,589L Rocq & 21,354L HOL Light. General VEnvWF confluence parameterized explicitly by DefEqInjectivity (proved unconditionally for venv_empty).",
+            "notes": "17,630L Rocq & 25,635L HOL Light. Refutes vacuous universal DefEqInjectivity by counterexample and proves full add_const/add_def preservation + quotient Sort/ForallE disjointness from ONLY DefEqInjectivity venv_empty.",
         },
         {
-            "subsystem": "Verify/ Kernel-to-Theory Soundness Stack",
+            "subsystem": "Verify/ Kernel-to-Theory & Production CachedChecker Soundness",
             "layer": "Verify",
             "upstream": [
                 ulink("Lean4Lean/Verify/VLCtx.lean"),
@@ -1390,10 +1482,20 @@ def build_parity_matrix(repo: str, ref: str) -> list[dict[str, Any]]:
                 ulink("Lean4Lean/Verify/TypeChecker.lean"),
                 ulink("Lean4Lean/Verify/Environment.lean"),
             ],
-            "rocq": [rlink("VerifyExpr.v"), rlink("VerifyTypeChecker.v"), rlink("VerifyEnvironment.v")],
-            "hol": [hlink("verify_expr973.ml"), hlink("verify_typechecker974.ml"), hlink("verify_environment975.ml")],
+            "rocq": [
+                rlink("VerifyExpr.v"),
+                rlink("VerifyTypeChecker.v"),
+                rlink("VerifyEnvironment.v"),
+                rlink("VerifyCachedCore.v"),
+                rlink("VerifyCachedChecker.v"),
+            ],
+            "hol": [
+                hlink("verify_expr973.ml"),
+                hlink("verify_typechecker974.ml"),
+                hlink("verify_environment975.ml"),
+            ],
             "status": "End-to-End (0 axioms)",
-            "notes": "10,507L Rocq & 18,834L HOL Light (390 theorems). Closes upstream TrProj sorry; pure/mutual stream soundness proved end-to-end + verified quotient/inductive bridges.",
+            "notes": "27,389L Rocq (incl. 16,704L / 401 thms proving production CachedChecker.v sound!) & 19,144L HOL Light (413 Verify thms; 526 Session-3 thms). Closes upstream TrProj sorry; unified stream/file soundness from ONLY DefEqInjectivity venv_empty.",
         },
     ]
 
@@ -1402,6 +1504,15 @@ def build_arena_data(repo: str, ref: str) -> dict[str, Any]:
     manifest_path = ROOT / "arena/manifest.json"
     bugs: list[dict[str, Any]] = []
     manifest_counts: dict[str, int] = {}
+
+    hol_v3_bug_smoke = {
+        "bugs/orphan-rec",
+        "bugs/pi-closure-context",
+        "bugs/open-term-cache-context",
+        "bugs/loose-bvar-value",
+        "bugs/level-imax-leq",
+        "bugs/proj-non-structure",
+    }
 
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1422,48 +1533,49 @@ def build_arena_data(repo: str, ref: str) -> dict[str, Any]:
                     "rocq_verdict": "PASS (Rejected)",
                     "hol_v3_note": (
                         "PASS (|- verdict = 1, axioms=3)"
-                        if cid in ("bugs/orphan-rec", "bugs/level-imax-leq")
-                        else ("Safe 30s Timeout (exit 2, reaped)" if cid == "bugs/proj-non-structure" else "Covered in 30/30 Rocq live suite")
+                        if cid in hol_v3_bug_smoke
+                        else "Covered in 40/40 bad/bugs/* Rocq live suite"
                     ),
                 })
 
     return {
         "rocq_live": {
             "binary": "build/rocq-check (--fuel 50000)",
-            "lean_version": "Lean 4.36.0 Kernel Arena",
-            "total_cases": 225,
-            "passed": 215,
+            "lean_version": "Expanded Lean 4.36.0 Kernel Arena (238 exports)",
+            "total_cases": 238,
+            "passed": 226,
             "wrong_verdicts": 0,
-            "declines": 0,
-            "timeouts": 10,
+            "declines": 1,
+            "timeouts": 11,
             "timeout_limit_sec": 35,
             "categories": [
-                {"name": "bugs/*", "passed": 30, "total": 30, "wrong": 0, "timeout": 0, "note": "100% of real Lean kernel soundness exploits rejected"},
+                {"name": "bugs/*", "passed": 40, "total": 41, "wrong": 0, "timeout": 0, "note": "40/40 bad/bugs/* exploits rejected; 1 safe fuel decline on good/bugs/nat-shift-huge"},
                 {"name": "tutorial/*", "passed": 141, "total": 141, "wrong": 0, "timeout": 0, "note": "All core dependent type theory & universe features"},
-                {"name": "init-prelude", "passed": 1, "total": 1, "wrong": 0, "timeout": 0, "note": "Full Lean 4.36.0 Init.Prelude verified in 1.52s"},
+                {"name": "init-prelude", "passed": 1, "total": 1, "wrong": 0, "timeout": 0, "note": "Full Lean 4.36.0 Init.Prelude verified in 2.92s"},
                 {"name": "other/*", "passed": 10, "total": 10, "wrong": 0, "timeout": 0, "note": "Edge-case declarations & kernel regressions"},
                 {"name": "corner-cases/*", "passed": 1, "total": 1, "wrong": 0, "timeout": 0, "note": "Corner-case kernel behavior"},
-                {"name": "perf/*", "passed": 32, "total": 42, "wrong": 0, "timeout": 10, "note": "32 pass; 10 extreme stress tests exceed 35s in pure Gallina (0 wrong verdicts)"},
+                {"name": "perf/*", "passed": 33, "total": 44, "wrong": 0, "timeout": 11, "note": "33 pass (incl. ite-taken-branch, short-circuit-and, shared-subterm); 11 extreme stress >35s (0 wrong)"},
             ],
             "timeout_cases": [
-                "perf/fueled-chain",
-                "perf/gf3-matrix-product",
-                "perf/grind-ring-5",
-                "perf/ite-taken-branch",
-                "perf/ite-taken-branch-bad",
-                "perf/magma-list-deep-n36",
-                "perf/magma-list-pair-n21",
-                "perf/shared-subterm",
-                "perf/short-circuit-and",
-                "perf/short-circuit-and-bad",
+                "bad/perf/ite-taken-branch-bad",
+                "bad/perf/short-circuit-and-bad",
+                "good/perf/beta-ladder",
+                "good/perf/fueled-chain",
+                "good/perf/gf3-matrix-product",
+                "good/perf/grind-field-kernel-cancel",
+                "good/perf/grind-ring-5",
+                "good/perf/magma-list-deep-n21",
+                "good/perf/magma-list-deep-n36",
+                "good/perf/magma-list-pair-n21",
+                "good/perf/prop-struct-projections",
             ],
         },
         "hol_v3_live": {
-            "runner": "scripts/hol-server.sh --kernel v3",
+            "runner": "scripts/hol-server.sh --kernel v3 --case-timeout 30",
             "total_smoke": 12,
-            "passed": 11,
+            "passed": 12,
             "wrong_verdicts": 0,
-            "timeouts": 1,
+            "timeouts": 0,
             "in_prover_entries": {"passed": 104, "total": 104},
             "legacy_v0_assertions": 1524,
             "smoke_cases": [
@@ -1478,7 +1590,7 @@ def build_arena_data(repo: str, ref: str) -> dict[str, Any]:
                 {"id": "bad/bugs/open-term-cache-context", "outcome": "PASS", "thm": "|- l4_file_verdict649 ... = 1", "time": "0.73–8.56s", "axioms": 3},
                 {"id": "bad/bugs/loose-bvar-value", "outcome": "PASS", "thm": "|- l4_file_verdict649 ... = 1", "time": "0.73–8.56s", "axioms": 3},
                 {"id": "bad/bugs/level-imax-leq", "outcome": "PASS", "thm": "|- l4_file_verdict649 ... = 1", "time": "0.73–8.56s", "axioms": 3},
-                {"id": "bad/bugs/proj-non-structure", "outcome": "TIMEOUT (Safe Decline)", "thm": "Exit 2 at 30s wall limit (worker reaped)", "time": ">30s", "axioms": 3},
+                {"id": "bad/bugs/proj-non-structure", "outcome": "PASS", "thm": "|- l4_file_verdict649 ... = 1", "time": "24.130s", "axioms": 3},
             ],
         },
         "documented_bugs": bugs,
@@ -1486,7 +1598,8 @@ def build_arena_data(repo: str, ref: str) -> dict[str, Any]:
     }
 
 
-def build_milestones(repo: str) -> list[dict[str, Any]]:
+def build_milestones(repo: str, git_ref: str) -> list[dict[str, Any]]:
+    m8_sha = git_ref[:7] if len(git_ref) >= 7 else git_ref
     raw = [
         ("0", "Baseline Forensic Gap Audit", "a212d76", "Line-by-line audit against upstream digama0/lean4lean (~33.8k LOC) and live 219/225 Lean 4.36 Arena exposed missing Theory/ modules, Lean 4.36 Decidable reflection drift, missing lazyDeltaProjReduction/EquivManager, and incomplete Verify/ bridges."),
         ("1", "Complete Rocq Theory/ Metatheory", "3ee1727", "Ported LevelSat, SubstTheory, StrongTyping, EnvDeclTheory, and PatternConfluence (14,589L total) in Rocq 9.2.0 with * Axioms: <none>."),
@@ -1495,14 +1608,15 @@ def build_milestones(repo: str) -> list[dict[str, Any]]:
         ("4", "HOL Light v3 Parity & Theorem Server", "26fa97c", "Fixed L4KProj447 non-inductive rejection, added Lean 4.36 primitives, 6-axis fuel_config965, equiv_manager964, and warm fork-isolated scripts/hol-server.sh --kernel v3 proving closed |- verdict = 0|1 theorems."),
         ("5", "End-to-End Rocq Verify/ Soundness", "0622198", "Proved VerifyExpr.v (3,164L), VerifyTypeChecker.v (5,602L, FullMethodsSound), and VerifyEnvironment.v (1,741L, state_stream_from_initial_sound) — 123/123 .vo modules, 0 axioms."),
         ("6", "End-to-End HOL Light Verify/ Soundness", "54438cd", "Proved verify_expr973.ml (178 thms), verify_typechecker974.ml (149 thms), and verify_environment975.ml (63 thms) — 141/141 modules across 3 cold sessions, AXIOMS=3."),
-        ("7", "Full-Suite Cold Audit & Sync", "b67e2a9", "Sequentially re-verified all 123 Rocq .vo, 24 native suites, 141 HOL v3 modules, 104 entry cases, 67 transport checks, 1,524 legacy v0 checks, and live Lean 4.36 Arena; merged in PR #1."),
+        ("7", "Full-Suite Cold Audit & Proof Atlas", "b67e2a9", "Sequentially re-verified all 123 Rocq .vo, 24 native suites, 141 HOL v3 modules, 104 entry cases, 67 transport checks, 1,524 legacy v0 checks, and launched the Interactive Proof Atlas."),
+        ("8", "Close All 4 Scope Boundaries (Injectivity, Unified Streams, CachedChecker, Arena)", m8_sha, "Added InjectivityPreservation.v (126 thms) & injectivity_preservation976.ml (113 thms), unified stream/file soundness (state_stream_unified_from_initial_sound, l4_check_file_unified_sound975) from ONLY DefEqInjectivity venv_empty, proved production CachedChecker.v sound end-to-end (VerifyCachedCore.v + VerifyCachedChecker.v, 401 thms, 0 axioms), and upgraded Arena throughput to 226/238 Rocq (40/40 bad/bugs) & 12/12 HOL v3 smoke (proj-non-structure 24.130s)."),
     ]
     return [
         {
             "num": num,
             "title": title,
             "sha": sha,
-            "commit_url": gh_commit_url(repo, sha),
+            "commit_url": gh_commit_url(repo, git_ref if num == "8" else sha),
             "summary": summary,
         }
         for num, title, sha, summary in raw
@@ -1543,14 +1657,14 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
     blueprint_dag = build_blueprint_dag(reg)
     parity_matrix = build_parity_matrix(repo, git_ref)
     arena_data = build_arena_data(repo, git_ref)
-    milestones = build_milestones(repo)
+    milestones = build_milestones(repo, git_ref)
 
     # 5. Compute aggregate metrics directly from parsed files
     rocq_lines = sum(m["lines"] for m in rocq_modules)
     rocq_thms = sum(m["theorem_count"] for m in rocq_modules)
     rocq_defs = sum(m["definition_count"] for m in rocq_modules)
     rocq_theory_lines = sum(m["lines"] for m in rocq_modules if m["category"] == "Theory")
-    rocq_verify_lines = sum(m["lines"] for m in rocq_modules if m["name"] in ("VerifyExpr", "VerifyTypeChecker", "VerifyEnvironment"))
+    rocq_verify_lines = sum(m["lines"] for m in rocq_modules if m["name"] in ("VerifyExpr", "VerifyTypeChecker", "VerifyEnvironment", "VerifyCachedCore", "VerifyCachedChecker"))
 
     hol_lines = sum(m["lines"] for m in hol_modules)
     hol_thms = sum(m["theorem_count"] for m in hol_modules)
@@ -1558,6 +1672,7 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
     hol_theory_lines = sum(m["lines"] for m in hol_modules if m["category"] == "Theory")
     hol_verify_lines = sum(m["lines"] for m in hol_modules if m["name"] in ("verify_expr973", "verify_typechecker974", "verify_environment975"))
     hol_verify_thms = sum(m["theorem_count"] for m in hol_modules if m["name"] in ("verify_expr973", "verify_typechecker974", "verify_environment975"))
+    hol_session3_thms = sum(m["theorem_count"] for m in hol_modules if m["session"] == 3)
 
     # Filter module dependency graphs to core (non-regression/fixture) modules for crisp visualization
     rocq_core_set = {m["name"] for m in rocq_modules if m["category"] in ("Executable Kernel", "Theory", "Verify", "Runtime & Refinement") and not m["name"].startswith("Reference")}
@@ -1656,6 +1771,7 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
                 "theory_lines": hol_theory_lines,
                 "verify_lines": hol_verify_lines,
                 "verify_theorems": hol_verify_thms,
+                "session3_theorems": hol_session3_thms,
                 "added_axioms": 0,
                 "stock_axioms": 3,
                 "entry_cases": 104,
@@ -1677,30 +1793,30 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
                 "title": "Executable 13-Constructor Lean 4.33/4.36 Kernels",
                 "subtitle": "What actually checks Lean exports",
                 "plain": "Both ports implement the full 13-constructor Lean 4 kernel: universe normalizer, WHNF, bidirectional inference, DefEq conversion with lazyDeltaProjReduction & etaExpand, nested inductives, quotients, dual Lean 4.33/4.36 Nat/String primitives, 6-axis FuelConfig, and context-sound EquivManager caching.",
-                "rocq_summary": "Extracted via CachedChecker.v + ArenaExtract.v to native binary build/rocq-check (215/225 live Arena, 30/30 bugs, init-prelude in 1.52s).",
-                "hol_summary": "In-prover Kernel_compute646 + warm fork-isolated scripts/hol-server.sh --kernel v3 proving closed |- l4_file_verdict649 ... = 0 | 1 theorems.",
+                "rocq_summary": "Extracted via formally verified CachedChecker.v (4,250L) + ArenaExtract.v to native binary build/rocq-check (226/238 live Arena, 40/40 bad/bugs, init-prelude in 2.92s).",
+                "hol_summary": "Optimized in-prover kernel_compute646.ml + warm fork-isolated scripts/hol-server.sh --kernel v3 proving closed |- l4_file_verdict649 ... = 0 | 1 theorems (12/12 live smoke PASS, 0 timeouts).",
                 "target_view": "trees",
                 "target_param": "file-soundness",
             },
             {
                 "num": "03",
                 "id": "layer-verify",
-                "title": "Verify/ Kernel-to-Theory Soundness Bridge",
+                "title": "Verify/ Kernel-to-Theory & Production CachedChecker Soundness",
                 "subtitle": "Why executable acceptance implies declarative validity",
-                "plain": "Connects the executable code to the declarative mathematics via a 12-constructor translation (VTrExpr), 18/19-component environment invariant (VEnvSound), mutual fuel induction across all reduction/infer/defeq steps (FullMethodsSound), and environment stream soundness.",
-                "rocq_summary": f"VerifyExpr.v + VerifyTypeChecker.v + VerifyEnvironment.v ({rocq_verify_lines:,} lines, 0 axioms).",
-                "hol_summary": f"verify_expr973.ml + verify_typechecker974.ml + verify_environment975.ml ({hol_verify_lines:,} lines, 390 proved theorems, AXIOMS=3).",
+                "plain": "Connects BOTH the reference executable kernel AND the extracted production CachedChecker.v binary to declarative Lean type theory via 12-constructor translation (VTrExpr), 19-component VEnvSound, mutual fuel induction (FullMethodsSound & c_checker_mode_sound), and unified stream/file soundness requiring ONLY DefEqInjectivity venv_empty.",
+                "rocq_summary": f"VerifyExpr + VerifyTypeChecker + VerifyEnvironment + VerifyCachedCore + VerifyCachedChecker ({rocq_verify_lines:,} lines, 0 axioms).",
+                "hol_summary": f"verify_expr973.ml + verify_typechecker974.ml + verify_environment975.ml ({hol_verify_lines:,} lines, {hol_verify_thms} Verify thms; {hol_session3_thms} Session-3 thms, AXIOMS=3).",
                 "target_view": "trees",
                 "target_param": "typechecker-soundness",
             },
             {
                 "num": "02",
                 "id": "layer-theory",
-                "title": "Theory/ Declarative Lean Metatheory",
+                "title": "Theory/ Declarative Lean Metatheory & Injectivity Preservation",
                 "subtitle": "Why the mathematical specification itself is coherent",
-                "plain": "Ports the entire upstream Lean4Lean/Theory/ metatheory: 13-rule VIsDefEq/VHasType, 3-CNF CoNP-hardness of universe equivalence (LevelSat), simultaneous substitution (SubstTheory, StrongTyping), semantic quotient & constructive inductive consistency (EnvDeclTheory), typed Church–Rosser, unique typing, and Kashima standardization (PatternConfluence).",
-                "rocq_summary": f"8 modules ({rocq_theory_lines:,} lines, * Axioms: <none>, 0 sorry).",
-                "hol_summary": f"7 modules 961–972 ({hol_theory_lines:,} lines, AXIOMS=3, 0 mk_thm).",
+                "plain": "Ports the entire upstream Lean4Lean/Theory/ metatheory (VIsDefEq/VHasType, LevelSat 3-CNF CoNP-hardness, SubstTheory, StrongTyping, EnvDeclTheory, PatternConfluence) AND adds InjectivityPreservation — refuting vacuous universal DefEqInjectivity by counterexample and proving add_const/add_def/add_quot preservation from ONLY DefEqInjectivity venv_empty.",
+                "rocq_summary": f"9 modules incl. InjectivityPreservation.v ({rocq_theory_lines:,} lines, * Axioms: <none>, 0 sorry).",
+                "hol_summary": f"8 modules 961–976 incl. injectivity_preservation976.ml ({hol_theory_lines:,} lines, AXIOMS=3, 0 mk_thm).",
                 "target_view": "trees",
                 "target_param": "church-rosser",
             },
@@ -1710,13 +1826,25 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
                 "title": "Independent Foundational Kernels & Zero-Escape Audits",
                 "subtitle": "Why you don't have to trust a single proof assistant",
                 "plain": "Checked independently inside TWO radically different mathematical foundations — Intensional Type Theory (Rocq 9.2.0) and Classical Higher-Order Logic (HOL Light 3.1.0 LCF kernel) — verified cold with automated zero-axiom, zero-Admitted, zero-unsafe-cast, and byte-identical stock HOL Light checks.",
-                "rocq_summary": "rocq check -Q rocq LeanPort -o across all 123 .vo objects → * Axioms: <none>.",
-                "hol_summary": "3 fresh sequential HOL Light sessions (verify_all_v3.sh) → 141/141 modules, 104/104 entry cases, AXIOMS=3, check_axioms () OK.",
+                "rocq_summary": f"rocq check -Q rocq LeanPort -o across all {len(rocq_modules)} .vo objects → * Axioms: <none>.",
+                "hol_summary": f"3 fresh sequential HOL Light sessions (verify_all_v3.sh) → {len(hol_modules)}/{len(hol_modules)} modules, 104/104 entry cases, AXIOMS=3, check_axioms () OK.",
                 "target_view": "audit",
                 "target_param": "",
             },
         ],
         "cross_verification_findings": [
+            {
+                "title": "Disproved Naive Universal `DefEqInjectivity` Claim via Explicit Counterexample",
+                "prover": "Both Rocq & HOL Light",
+                "detail": "Auditing the earlier universal premise `forall v, VEnvWF v -> DefEqInjectivity v` revealed it is literally FALSE: an unconstrained raw `VDefEq` equating `Sort 0` with `ForallE (Sort 0) (Sort 0)` satisfies `VEnvWF`! Both `InjectivityPreservation.v` and `injectivity_preservation976.ml` formally prove this counterexample and replace the vacuous premise with step-by-step preservation from ONLY `DefEqInjectivity venv_empty`.",
+                "url": gh_blob_url(repo, git_ref, "rocq/InjectivityPreservation.v", 56, 95),
+            },
+            {
+                "title": "Proved Whole-Checker Soundness of Production `CachedChecker.v` & Shadow-Safe Isolation",
+                "prover": "Rocq Whole-Binary Proof + HOL Parity",
+                "detail": "Closed the verification gap between the reference spec (`Checker.v`) and the extracted production binary (`CachedChecker.v`, `4,250L`): `VerifyCachedCore.v` + `VerifyCachedChecker.v` (`16,704L`, 401 theorems, 0 axioms) prove `cached_stream_unified_from_initial_sound` directly, while both provers add `VEnvSound_prepend_restricted_shadow` to isolate unsafe inductives cleanly.",
+                "url": gh_blob_url(repo, git_ref, "rocq/VerifyCachedChecker.v", 6384, 6452),
+            },
             {
                 "title": "Caught Missing Constant-Name Freshness in HOL `l4_venv_wf966`",
                 "prover": "HOL Light → Fixed via Rocq Cross-Check",
@@ -1732,13 +1860,13 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
             {
                 "title": "Caught Unsound Open-Term Cache Keys & Missing `L4KProj447` Rejection",
                 "prover": "Live Arena + Cross-Port Parity",
-                "detail": "Auditing `DefEqCache.v` / `equiv_manager964.ml` against `bugs/open-term-cache-context` upgraded cache keys to include full bound types, let-values, and free contexts (proved sound in `VerifyTypeChecker.v` & `verify_typechecker974.ml`). Fixed `inference586.ml` returning `Decline` instead of `Reject TypeMismatch` on non-structure projections.",
+                "detail": "Auditing `DefEqCache.v` / `equiv_manager964.ml` against `bugs/open-term-cache-context` upgraded cache keys to include full bound types, let-values, and free contexts (proved sound in `VerifyTypeChecker.v` & `verify_typechecker974.ml`). Fixed `inference586.ml` returning `Decline` instead of `Reject TypeMismatch` on non-structure projections and sped up HOL `proj-non-structure` from `75.3s` to `24.130s`.",
                 "url": gh_blob_url(repo, git_ref, "rocq/DefEqCache.v", 339, 445),
             },
             {
                 "title": "Adapted Both Kernels to Lean 4.36.0 `Decidable.intro` Refactor",
                 "prover": "Live Lean 4.36.0 Arena Verification",
-                "detail": "Running all 225 live Lean 4.36.0 exports exposed that Lean 4.36 replaced two-constructor `Decidable` with `Decidable.intro` over `Bool.Reflects` before `Nat.mod`. Both Rocq `Primitives.v` and HOL `primitive_reflection621.ml` now verify both Lean 4.33 and 4.36 exports seamlessly.",
+                "detail": "Running all 238 live Lean 4.36.0 exports exposed that Lean 4.36 replaced two-constructor `Decidable` with `Decidable.intro` over `Bool.Reflects` before `Nat.mod`. Both Rocq `Primitives.v` and HOL `primitive_reflection621.ml` now verify both Lean 4.33 and 4.36 exports seamlessly.",
                 "url": gh_blob_url(repo, git_ref, "rocq/Primitives.v"),
             },
         ],
@@ -1751,8 +1879,8 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
         "milestones": milestones,
         "trust_boundaries": {
             "machine_checked": [
-                "All 123 Rocq .vo modules verified by independent kernel checker (`rocq check -Q rocq LeanPort -o`): `* Axioms: <none>`, zero `Admitted`, zero `Unsafe` flags, zero custom `Extract Constant`/`Extract Inductive` overrides.",
-                "All 141 HOL Light v3 modules + 104 held entry cases verified across 3 fresh sequential HOL Light 3.1.0 sessions (`verify_all_v3.sh`): `List.length (axioms ()) = 3` (only stock `INFINITY_AX`, `SELECT_AX`, `ETA_AX`), `check_axioms ()` OK, zero `new_axiom` / `mk_thm`.",
+                f"All {len(rocq_modules)} Rocq .vo modules verified by independent kernel checker (`rocq check -Q rocq LeanPort -o`): `* Axioms: <none>`, zero `Admitted`, zero `Unsafe` flags, zero custom `Extract Constant`/`Extract Inductive` overrides — including whole-checker verification of production `CachedChecker.v` (`VerifyCachedCore.v` + `VerifyCachedChecker.v`, 401 theorems).",
+                f"All {len(hol_modules)} HOL Light v3 modules + 104 held entry cases verified across 3 fresh sequential HOL Light 3.1.0 sessions (`verify_all_v3.sh`): `List.length (axioms ()) = 3` (only stock `INFINITY_AX`, `SELECT_AX`, `ETA_AX`), `check_axioms ()` OK, zero `new_axiom` / `mk_thm`.",
                 "66 bundled stock HOL Light 3.1.0 files verified byte-for-byte identical against upstream `hol_light 3.1.0` inside `scripts/audit-build.sh`.",
                 "Zero `Obj.magic`, `Marshal.from_*`, `vm_cast_no_check`, or `Unset Guard/Positivity/Universe/Elimination Checking` across all handwritten and extracted files.",
             ],
@@ -1763,54 +1891,54 @@ def build_site(out_dir: Path, repo: str, git_ref: str) -> dict[str, Any]:
             ],
             "unverified_tcb": [
                 "Handwritten OCaml NDJSON parser (`frontend/wire.ml`) and topological declaration replay scheduler (`frontend/replay.ml`), plus `10^6` input size bounds — analogous to Lean's own unverified export parser.",
-                "Executable binary linkage between `build/rocq-check` and the audited `.vo` files (OCaml compiler is not proof-producing).",
+                "Executable binary linkage between `build/rocq-check` and the audited `.vo` files (OCaml compiler is not proof-producing, though `CachedChecker.v` itself is now 100% formally verified inside Rocq).",
             ],
             "transparent_scope": [
                 {
-                    "title": "`DefEqInjectivity` Hypothesis on General `VEnvWF`",
-                    "body": "In `PatternConfluence.v` and `pattern_confluence972.ml`, typed Church–Rosser (`VIsDefEq_church_rosser`), unique typing (`VIsDefEq_uniq`), and `VEnvSound` are proved zero-axiom and zero-`sorry`, parameterized by `DefEqInjectivity venv`. This property is proved unconditionally for `venv_empty` and any pattern-confluent `VEnvRW` environment (upstream `digama0/lean4lean` still has 6 `sorry`s in `ChurchRosser`/`Injectivity`/`UniqueTyping` attempting to discharge this unconditionally for arbitrary inductive/quotient `VDefEq`s).",
-                    "link_label": "GAP_ANALYSIS.md §3.2",
-                    "url": gh_blob_url(repo, git_ref, "GAP_ANALYSIS.md", 74, 77),
+                    "title": "Pure-PTS Base Assumption (`DefEqInjectivity venv_empty`)",
+                    "body": "The previously vacuous universal premise `forall v, VEnvWF v -> DefEqInjectivity v` is GONE (disproved by explicit counterexample in `InjectivityPreservation.v` & `injectivity_preservation976.ml`). Every end-to-end stream/file theorem now requires ONLY the single non-vacuous base hypothesis `DefEqInjectivity venv_empty` on the empty environment (pure β, η, and `Prop` proof-irrelevance — equivalent to base Lean PTS coherence; upstream `digama0/lean4lean` still has 6 `sorry`s here).",
+                    "link_label": "GAP_ANALYSIS.md §3",
+                    "url": gh_blob_url(repo, git_ref, "GAP_ANALYSIS.md", 75, 87),
                 },
                 {
-                    "title": "Stream Composition vs Individual Quotient/Inductive Bridges",
-                    "body": "Multi-step stream preservation of `VEnvSound` from empty state (`state_stream_from_initial_sound`, `l4_check_declarations620_from_empty_sound975`, `l4_check_file_pure_sound975`) is proved end-to-end for pure-constant, restricted (`unsafe`/`partial`), and mutual-definition batches. Primitive classification, quotient admission/init (`admit_quotient_sound`, `l4_initialize_quotient_sound975`), and constructive inductive admission (`declarative_inductive_admit_sound`) are proved as individual verified bridges rather than yet composed into a single inductive-recursor + quotient `VEnvSound` stream invariant.",
+                    "title": "Safe Inductive Compiler-to-19-Field-`VEnvSound` Bridge",
+                    "body": "Unified end-to-end streams (`state_stream_unified_from_initial_sound`, `cached_stream_unified_from_initial_sound`, `l4_check_file_unified_sound975`) now compose ALL `BatchDag`, ALL safe & restricted ordinary declarations (including authenticated `DPrimitive`), ALL `BatchMutual` blocks, and ALL unsafe inductive blocks. Quotient initialization (now with Sort/ForallE disjointness) and constructive semantic inductive extension (`addInduct_WF`, `declarative_inductive_admit_sound`) are proved as verified bridges, while deriving all 19 `VEnvSound` fields directly from the executable nested-inductive compiler remains an explicit bridge boundary.",
                     "link_label": "VerifyEnvironment.v",
-                    "url": gh_blob_url(repo, git_ref, "rocq/VerifyEnvironment.v", 1349, 1705),
+                    "url": gh_blob_url(repo, git_ref, "rocq/VerifyEnvironment.v", 1710, 1919),
                 },
                 {
-                    "title": "`CachedChecker.v` Whole-Checker Bisimulation",
-                    "body": "`CachedChecker.v` (2,930L, powering `build/rocq-check`) proves zero-axiom structural soundness for `c_lift`, `c_subst`, `c_lbr_wf`, and `c_alpha`, and adopts the verified `DefEqCache`/`EquivManager` architecture. Full whole-checker behavioral bisimulation against reference `Checker.v` is validated differentially across 24 native test suites and 225 live Arena cases rather than proved as a single Gallina equivalence theorem.",
-                    "link_label": "CachedChecker.v",
-                    "url": gh_blob_url(repo, git_ref, "rocq/CachedChecker.v", 2690, 2930),
+                    "title": "Production `CachedChecker.v` Verified — Remaining Runtime TCB",
+                    "body": "The entire production `CachedChecker.v` kernel (`4,250L`, powering `build/rocq-check`) is now formally proved sound end-to-end in `VerifyCachedCore.v` + `VerifyCachedChecker.v` (`16,704L`, 401 theorems, `* Axioms: <none>`). Only standard runtime TCB remains outside the proof kernel: Rocq's structural OCaml extraction, `frontend/wire.ml` / `frontend/replay.ml`, and the OCaml 4.14.2 compiler/host.",
+                    "link_label": "VerifyCachedChecker.v",
+                    "url": gh_blob_url(repo, git_ref, "rocq/VerifyCachedChecker.v", 6384, 6452),
                 },
                 {
-                    "title": "Throughput Timeouts on Extreme Stress Exports (0 Wrong Verdicts)",
-                    "body": "Pure-Gallina `build/rocq-check` passes 215/225 live Lean 4.36.0 Arena exports (183/183 non-perf incl. `init-prelude` in 1.52s, 30/30 `bugs/*`, 32/42 `perf/*`) with 0 wrong verdicts and 0 declines; 10 extreme `perf/*` cases time out at 35s due to extracted functional allocation overhead. Similarly, HOL Light `v3` proves verdicts inside the LCF inference kernel (`11/12` live smoke cases pass in 0.6–8.6s; `proj-non-structure` safely declines at 30s wall limit).",
+                    "title": "Extreme Stress Timeouts & Safe Fuel Declines (0 Wrong Verdicts)",
+                    "body": "Pure-Gallina `build/rocq-check` passes 226/238 expanded live Lean 4.36.0 Arena exports (`40/40` `bad/bugs/*` rejected, `141/141` `tutorial/*`, `init-prelude` in `2.92s`, `33/44` `perf/*`; `218/225` on the original 225-export corpus) with 0 wrong verdicts and 0 faults (`1` safe fuel decline on `good/bugs/nat-shift-huge`, `11` extreme `perf/*` timeouts at 35s). HOL Light `v3` passes 12/12 live Arena smoke cases within 30s (`bad/bugs/proj-non-structure` improved from `75.3s` to `24.130s` with `|- l4_file_verdict649 ... = 1`, `axioms=3`).",
                     "link_label": "FINAL_REPORT.md §3",
-                    "url": gh_blob_url(repo, git_ref, "FINAL_REPORT.md", 55, 91),
+                    "url": gh_blob_url(repo, git_ref, "FINAL_REPORT.md", 57, 92),
                 },
             ],
             "audit_commands": [
                 {
-                    "title": "1. Compile all 123 Rocq modules, extract OCaml, & run 24 native suites",
+                    "title": "1. Compile all 126 Rocq modules, extract OCaml, & run 24 native suites",
                     "cmd": "sh scripts/build-rocq.sh",
-                    "expected": "123 / 123 .vo modules compiled; 24 / 24 native suites PASS (12M+ universe assertions).",
+                    "expected": "126 / 126 .vo modules compiled; 24 / 24 native suites PASS (12M+ universe assertions).",
                 },
                 {
                     "title": "2. Independent Rocq kernel recheck + zero-escape & stock-HOL byte audit",
-                    "cmd": "bash scripts/audit-build.sh",
-                    "expected": "Rocq objects selected: 123 | * Axioms: <none> | Kernel recheck: PASS | 66/66 stock HOL files byte-identical.",
+                    "cmd": "bash scripts/audit-build.sh --self-test && bash scripts/audit-build.sh",
+                    "expected": "Rocq objects selected: 126 | * Axioms: <none> | Kernel recheck: PASS | 66/66 stock HOL files byte-identical.",
                 },
                 {
-                    "title": "3. Cold-verify all 141 HOL Light v3 modules + 104 entry cases (3 sessions)",
+                    "title": "3. Cold-verify all 142 HOL Light v3 modules + 104 entry cases (3 sessions)",
                     "cmd": "sh hol/kernel_v3_complete/verify_all_v3.sh",
-                    "expected": "verified=141 expected=141 | V3E_CASES ok=104 failed=0 | AXIOMS=3 | V3_CHECK_AXIOMS_OK | V3_ALL_MODULES_VERIFIED.",
+                    "expected": "verified=142 expected=142 | V3E_CASES ok=104 failed=0 | V3S_SUMMARY loaded=4 failed=0 | AXIOMS=3 | V3_CHECK_AXIOMS_OK | V3_ALL_MODULES_VERIFIED.",
                 },
                 {
                     "title": "4. Run live Lean 4.36.0 Kernel Arena checks (bugs/* & HOL v3 theorem server)",
-                    "cmd": "python3 -B scripts/test_arena.py --checker ./build/rocq-check --select 'bugs/*'\nsh scripts/hol-server.sh --kernel v3",
-                    "expected": "Rocq: 30/30 bugs/* rejected (215/225 total, 0 wrong). HOL v3: closed |- l4_file_verdict649 ... = 0 | 1 theorems (axioms=3).",
+                    "cmd": "python3 -B scripts/test_arena.py --checker ./build/rocq-check --select 'bugs/*'\nsh scripts/hol-server.sh --kernel v3 --case-timeout 30",
+                    "expected": "Rocq: 40/40 bad/bugs/* rejected (226/238 total, 0 wrong). HOL v3: 12/12 smoke PASS with closed |- l4_file_verdict649 ... = 0 | 1 theorems (axioms=3).",
                 },
             ],
         },

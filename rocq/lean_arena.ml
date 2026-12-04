@@ -1050,6 +1050,12 @@ module N =
   | N0 -> N0
   | Npos p -> Npos (XO p)
 
+  (** val succ_pos : n -> positive **)
+
+  let succ_pos = function
+  | N0 -> XH
+  | Npos p -> Pos.succ p
+
   (** val sub : n -> n -> n **)
 
   let sub n0 m =
@@ -18730,11 +18736,47 @@ let admit_with_config cfg env d =
   | True -> admit cfg.fc_rec_depth env d
   | False -> Decline OutOfFuel
 
-(** val chash_mix : positive -> positive -> positive **)
+(** val pmap2_find :
+    positive -> positive -> 'a1 PositiveMap.t PositiveMap.t -> 'a1 option **)
 
-let chash_mix a b =
-  pos_xor_trunc (S (S (S (S (S (S (S (S (S (S (S (S (S (S O)))))))))))))) (XO
-    a) b
+let pmap2_find k1 k2 m =
+  match PositiveMap.find k1 m with
+  | Some inner -> PositiveMap.find k2 inner
+  | None -> None
+
+(** val pmap2_add :
+    positive -> positive -> 'a1 -> 'a1 PositiveMap.t PositiveMap.t -> 'a1
+    PositiveMap.t PositiveMap.t **)
+
+let pmap2_add k1 k2 v m =
+  let inner =
+    match PositiveMap.find k1 m with
+    | Some t0 -> t0
+    | None -> PositiveMap.empty
+  in
+  PositiveMap.add k1 (PositiveMap.add k2 v inner) m
+
+(** val pmap3_find :
+    positive -> positive -> positive -> 'a1 PositiveMap.t PositiveMap.t
+    PositiveMap.t -> 'a1 option **)
+
+let pmap3_find k1 k2 k3 m =
+  match PositiveMap.find k1 m with
+  | Some m2 -> pmap2_find k2 k3 m2
+  | None -> None
+
+(** val pmap3_add :
+    positive -> positive -> positive -> 'a1 -> 'a1 PositiveMap.t
+    PositiveMap.t PositiveMap.t -> 'a1 PositiveMap.t PositiveMap.t
+    PositiveMap.t **)
+
+let pmap3_add k1 k2 k3 v m =
+  let m2 =
+    match PositiveMap.find k1 m with
+    | Some t0 -> t0
+    | None -> PositiveMap.empty
+  in
+  PositiveMap.add k1 (pmap2_add k2 k3 v m2) m
 
 (** val pos_of_nat_fast : nat -> positive **)
 
@@ -18746,43 +18788,84 @@ let pos_of_nat_fast =
 let pos_of_N_fast =
   hash_N_fast
 
+(** val pack_ascii4 : ascii -> positive -> positive **)
+
+let pack_ascii4 c acc =
+  let Ascii (b0, b1, b2, b3, _, _, _, _) = c in
+  let f = fun b p -> match b with
+                     | True -> XI p
+                     | False -> XO p in
+  f b0 (f b1 (f b2 (f b3 acc)))
+
 (** val hash_name : name -> positive **)
 
-let hash_name n0 =
-  hash_name_bounded (S (S (S (S (S (S O)))))) n0
+let hash_name = function
+| NameAnon -> XH
+| NameStr (p, s) ->
+  let p_bit =
+    match p with
+    | NameAnon -> XH
+    | NameStr (_, s0) ->
+      (match s0 with
+       | EmptyString -> XH
+       | String (c0, _) -> pack_ascii4 c0 XH)
+    | NameNum (_, k) -> N.succ_pos k
+  in
+  (match s with
+   | EmptyString -> p_bit
+   | String (c1, s0) ->
+     (match s0 with
+      | EmptyString -> pack_ascii4 c1 p_bit
+      | String (c2, s1) ->
+        (match s1 with
+         | EmptyString -> pack_ascii4 c1 (pack_ascii4 c2 p_bit)
+         | String (c3, _) ->
+           pack_ascii4 c1 (pack_ascii4 c2 (pack_ascii4 c3 p_bit)))))
+| NameNum (p, k) ->
+  let h = N.succ_pos k in
+  (match p with
+   | NameStr (_, s) ->
+     (match s with
+      | EmptyString -> h
+      | String (c1, _) -> pack_ascii4 c1 h)
+   | _ -> h)
 
 (** val hash_level : level -> positive **)
 
 let hash_level u =
   hash_level_bounded (S (S (S (S O)))) u
 
-(** val hash_levels : level list -> positive **)
-
-let hash_levels us =
-  hash_levels_bounded (S (S (S O))) us XH
-
 (** val hash_string : string -> positive **)
 
 let hash_string s =
   hash_string_bounded (S (S (S (S (S (S (S (S (S (S (S (S O)))))))))))) s XH
 
-type cmeta = { cm_lbr : nat; cm_hfv : bool; cm_supp : bool;
-               cm_dag : positive option }
+(** val c_level_has_param : level -> bool **)
 
-(** val cmeta_closed_supp : cmeta **)
+let rec c_level_has_param = function
+| LSucc a -> c_level_has_param a
+| LMax (a, b) ->
+  (match c_level_has_param a with
+   | True -> True
+   | False -> c_level_has_param b)
+| LIMax (a, b) ->
+  (match c_level_has_param a with
+   | True -> True
+   | False -> c_level_has_param b)
+| LParam _ -> True
+| _ -> False
 
-let cmeta_closed_supp =
-  { cm_lbr = O; cm_hfv = False; cm_supp = True; cm_dag = None }
+(** val c_levels_have_param : level list -> bool **)
 
-(** val cmeta_closed_unsupp : cmeta **)
+let rec c_levels_have_param = function
+| Nil -> False
+| Cons (u, rest) ->
+  (match c_level_has_param u with
+   | True -> True
+   | False -> c_levels_have_param rest)
 
-let cmeta_closed_unsupp =
-  { cm_lbr = O; cm_hfv = False; cm_supp = False; cm_dag = None }
-
-(** val cmeta_fvar : cmeta **)
-
-let cmeta_fvar =
-  { cm_lbr = O; cm_hfv = True; cm_supp = True; cm_dag = None }
+type cmeta = { cm_lbr : nat; cm_hfv : bool; cm_supp : bool; cm_hlp : 
+               bool; cm_dag : positive option }
 
 type cexpr =
 | CBVar of cmeta * nat
@@ -18829,79 +18912,29 @@ let ce_hfv e =
 let ce_supp e =
   (c_meta e).cm_supp
 
+(** val ce_hlp : cexpr -> bool **)
+
+let ce_hlp e =
+  (c_meta e).cm_hlp
+
 (** val ce_dag : cexpr -> positive option **)
 
 let ce_dag e =
   (c_meta e).cm_dag
 
-(** val c_hash_expr_bounded : nat -> cexpr -> positive **)
+(** val c_is_closed_no_fvar : cexpr -> bool **)
 
-let rec c_hash_expr_bounded depth e =
-  match depth with
-  | O ->
-    (match e with
-     | CBVar (_, i) -> chash_mix (XI XH) (pos_of_nat_fast i)
-     | CFVar (_, n0) -> chash_mix (XI (XO XH)) (hash_name n0)
-     | CMVar (_, n0) -> chash_mix (XI (XI XH)) (hash_name n0)
-     | CSort (_, _) -> XI (XI (XO XH))
-     | CConst (_, n0, _) -> chash_mix (XI (XO (XI XH))) (hash_name n0)
-     | CApp (_, _, _) -> XI (XO (XO (XO XH)))
-     | CLam (_, _, _, _, _) -> XI (XI (XO (XO XH)))
-     | CPi (_, _, _, _, _) -> XI (XI (XI (XO XH)))
-     | CLet (_, _, _, _, _, _) -> XI (XO (XI (XI XH)))
-     | CProj (_, n0, i, _) ->
-       chash_mix (XI (XI (XI (XI XH))))
-         (chash_mix (hash_name n0) (pos_of_nat_fast i))
-     | CMData (_, _) -> XI (XO (XI (XO (XO XH))))
-     | CLit (_, l) ->
-       (match l with
-        | LitNat n0 ->
-          chash_mix (XI (XO (XO (XI (XO XH))))) (pos_of_N_fast n0)
-        | LitString s -> chash_mix (XI (XI (XO (XI (XO XH))))) (hash_string s)))
-  | S d ->
-    (match e with
-     | CBVar (_, i) -> chash_mix (XI XH) (pos_of_nat_fast i)
-     | CFVar (_, n0) -> chash_mix (XI (XO XH)) (hash_name n0)
-     | CMVar (_, n0) -> chash_mix (XI (XI XH)) (hash_name n0)
-     | CSort (_, u) -> chash_mix (XI (XI (XO XH))) (hash_level u)
-     | CConst (_, n0, us) ->
-       chash_mix (XI (XO (XI XH))) (chash_mix (hash_name n0) (hash_levels us))
-     | CApp (_, f, a) ->
-       chash_mix (XI (XO (XO (XO XH))))
-         (chash_mix (c_hash_expr_bounded d f) (c_hash_expr_bounded d a))
-     | CLam (_, _, _, dom, b) ->
-       chash_mix (XI (XI (XO (XO XH))))
-         (chash_mix (c_hash_expr_bounded d dom) (c_hash_expr_bounded d b))
-     | CPi (_, _, _, dom, b) ->
-       chash_mix (XI (XI (XI (XO XH))))
-         (chash_mix (c_hash_expr_bounded d dom) (c_hash_expr_bounded d b))
-     | CLet (_, _, t0, v, b, _) ->
-       chash_mix (XI (XO (XI (XI XH))))
-         (chash_mix (c_hash_expr_bounded d t0)
-           (chash_mix (c_hash_expr_bounded d v) (c_hash_expr_bounded d b)))
-     | CProj (_, n0, i, a) ->
-       chash_mix (XI (XI (XI (XI XH))))
-         (chash_mix (hash_name n0)
-           (chash_mix (pos_of_nat_fast i) (c_hash_expr_bounded d a)))
-     | CMData (_, a) ->
-       chash_mix (XI (XO (XI (XO (XO XH))))) (c_hash_expr_bounded d a)
-     | CLit (_, l) ->
-       (match l with
-        | LitNat n0 ->
-          chash_mix (XI (XO (XO (XI (XO XH))))) (pos_of_N_fast n0)
-        | LitString s -> chash_mix (XI (XI (XO (XI (XO XH))))) (hash_string s)))
-
-(** val ce_hash : cexpr -> positive **)
-
-let ce_hash e =
-  c_hash_expr_bounded (S (S (S O))) e
+let c_is_closed_no_fvar e =
+  match negb (ce_hfv e) with
+  | True -> Nat.eqb (ce_lbr e) O
+  | False -> False
 
 (** val c_tag_dag : positive -> cexpr -> cexpr **)
 
 let c_tag_dag id e =
   let m = c_meta e in
   let m' = { cm_lbr = m.cm_lbr; cm_hfv = m.cm_hfv; cm_supp = m.cm_supp;
-    cm_dag = (Some id) }
+    cm_hlp = m.cm_hlp; cm_dag = (Some id) }
   in
   (match e with
    | CBVar (_, i) -> CBVar (m', i)
@@ -18917,47 +18950,35 @@ let c_tag_dag id e =
    | CMData (_, a) -> CMData (m', a)
    | CLit (_, l) -> CLit (m', l))
 
-(** val mk_cmeta : nat -> bool -> bool -> cmeta **)
+(** val mk_cmeta : nat -> bool -> bool -> bool -> cmeta **)
 
-let mk_cmeta lbr hfv supp =
-  match lbr with
-  | O ->
-    (match hfv with
-     | True ->
-       (match supp with
-        | True -> cmeta_fvar
-        | False ->
-          { cm_lbr = lbr; cm_hfv = hfv; cm_supp = supp; cm_dag = None })
-     | False ->
-       (match supp with
-        | True -> cmeta_closed_supp
-        | False -> cmeta_closed_unsupp))
-  | S _ -> { cm_lbr = lbr; cm_hfv = hfv; cm_supp = supp; cm_dag = None }
+let mk_cmeta lbr hfv supp hlp =
+  { cm_lbr = lbr; cm_hfv = hfv; cm_supp = supp; cm_hlp = hlp; cm_dag = None }
 
 (** val mk_cbvar : nat -> cexpr **)
 
 let mk_cbvar i =
-  CBVar ({ cm_lbr = (S i); cm_hfv = False; cm_supp = True; cm_dag = None }, i)
+  CBVar ((mk_cmeta (S i) False True False), i)
 
 (** val mk_cfvar : name -> cexpr **)
 
 let mk_cfvar n0 =
-  CFVar (cmeta_fvar, n0)
+  CFVar ((mk_cmeta O True True False), n0)
 
 (** val mk_cmvar : name -> cexpr **)
 
 let mk_cmvar n0 =
-  CMVar (cmeta_closed_supp, n0)
+  CMVar ((mk_cmeta O False True False), n0)
 
 (** val mk_csort : level -> cexpr **)
 
 let mk_csort u =
-  CSort (cmeta_closed_supp, u)
+  CSort ((mk_cmeta O False True (c_level_has_param u)), u)
 
 (** val mk_cconst : name -> level list -> cexpr **)
 
 let mk_cconst n0 us =
-  CConst (cmeta_closed_supp, n0, us)
+  CConst ((mk_cmeta O False True (c_levels_have_param us)), n0, us)
 
 (** val mk_capp : cexpr -> cexpr -> cexpr **)
 
@@ -18971,7 +18992,10 @@ let mk_capp f a =
       | False -> ma.cm_hfv)
      (match mf.cm_supp with
       | True -> ma.cm_supp
-      | False -> False)),
+      | False -> False)
+     (match mf.cm_hlp with
+      | True -> True
+      | False -> ma.cm_hlp)),
   f, a)
 
 (** val mk_clam : name -> binder_info -> cexpr -> cexpr -> cexpr **)
@@ -18986,7 +19010,10 @@ let mk_clam n0 bi d b =
       | False -> mb.cm_hfv)
      (match md.cm_supp with
       | True -> mb.cm_supp
-      | False -> False)),
+      | False -> False)
+     (match md.cm_hlp with
+      | True -> True
+      | False -> mb.cm_hlp)),
   n0, bi, d, b)
 
 (** val mk_cpi : name -> binder_info -> cexpr -> cexpr -> cexpr **)
@@ -19001,7 +19028,10 @@ let mk_cpi n0 bi d b =
       | False -> mb.cm_hfv)
      (match md.cm_supp with
       | True -> mb.cm_supp
-      | False -> False)),
+      | False -> False)
+     (match md.cm_hlp with
+      | True -> True
+      | False -> mb.cm_hlp)),
   n0, bi, d, b)
 
 (** val mk_clet : name -> cexpr -> cexpr -> cexpr -> bool -> cexpr **)
@@ -19021,19 +19051,25 @@ let mk_clet n0 t0 v b nd =
             | True -> mv.cm_supp
             | False -> False with
       | True -> mb.cm_supp
-      | False -> False)),
+      | False -> False)
+     (match match mt.cm_hlp with
+            | True -> True
+            | False -> mv.cm_hlp with
+      | True -> True
+      | False -> mb.cm_hlp)),
   n0, t0, v, b, nd)
 
 (** val mk_cproj : name -> nat -> cexpr -> cexpr **)
 
 let mk_cproj n0 i a =
   let ma = c_meta a in
-  CProj ((mk_cmeta ma.cm_lbr ma.cm_hfv ma.cm_supp), n0, i, a)
+  CProj ((mk_cmeta ma.cm_lbr ma.cm_hfv ma.cm_supp ma.cm_hlp), n0, i, a)
 
 (** val mk_cmdata : cexpr -> cexpr **)
 
 let mk_cmdata a =
-  let ma = c_meta a in CMData ((mk_cmeta ma.cm_lbr ma.cm_hfv ma.cm_supp), a)
+  let ma = c_meta a in
+  CMData ((mk_cmeta ma.cm_lbr ma.cm_hfv ma.cm_supp ma.cm_hlp), a)
 
 (** val mk_clit : bool -> bool -> literal -> cexpr **)
 
@@ -19048,16 +19084,12 @@ let mk_clit nat_ready str_ready l =
                   | None -> False)
        | False -> False)
   in
-  CLit
-  ((match supp with
-    | True -> cmeta_closed_supp
-    | False -> cmeta_closed_unsupp),
-  l)
+  CLit ((mk_cmeta O False supp False), l)
 
 (** val mk_cnat : n -> cexpr **)
 
 let mk_cnat n0 =
-  CLit (cmeta_closed_supp, (LitNat n0))
+  CLit ((mk_cmeta O False True False), (LitNat n0))
 
 (** val c_of_expr : bool -> bool -> expr -> cexpr **)
 
@@ -19082,145 +19114,6 @@ let rec c_of_expr nat_ready str_ready = function
 | EProj (n0, i, a) -> mk_cproj n0 i (c_of_expr nat_ready str_ready a)
 | EMData a -> mk_cmdata (c_of_expr nat_ready str_ready a)
 
-(** val c_lift_go : nat -> nat -> cexpr -> cexpr **)
-
-let rec c_lift_go amount cutoff e =
-  match Nat.leb (ce_lbr e) cutoff with
-  | True -> e
-  | False ->
-    (match e with
-     | CBVar (_, i) ->
-       (match Nat.leb cutoff i with
-        | True -> mk_cbvar (add amount i)
-        | False -> e)
-     | CApp (_, f, a) ->
-       mk_capp (c_lift_go amount cutoff f) (c_lift_go amount cutoff a)
-     | CLam (_, n0, bi, d, b) ->
-       mk_clam n0 bi (c_lift_go amount cutoff d)
-         (c_lift_go amount (S cutoff) b)
-     | CPi (_, n0, bi, d, b) ->
-       mk_cpi n0 bi (c_lift_go amount cutoff d)
-         (c_lift_go amount (S cutoff) b)
-     | CLet (_, n0, t0, v, b, nd) ->
-       mk_clet n0 (c_lift_go amount cutoff t0) (c_lift_go amount cutoff v)
-         (c_lift_go amount (S cutoff) b) nd
-     | CProj (_, n0, i, a) -> mk_cproj n0 i (c_lift_go amount cutoff a)
-     | CMData (_, a) -> mk_cmdata (c_lift_go amount cutoff a)
-     | _ -> e)
-
-(** val c_lift : nat -> nat -> cexpr -> cexpr **)
-
-let c_lift amount cutoff e =
-  match amount with
-  | O -> e
-  | S _ -> c_lift_go amount cutoff e
-
-(** val c_subst : nat -> cexpr -> cexpr -> cexpr **)
-
-let rec c_subst index value e =
-  match Nat.leb (ce_lbr e) index with
-  | True -> e
-  | False ->
-    (match e with
-     | CBVar (_, i) ->
-       (match Nat.eqb i index with
-        | True -> (match index with
-                   | O -> value
-                   | S _ -> c_lift index O value)
-        | False ->
-          (match Nat.ltb index i with
-           | True -> mk_cbvar (Nat.pred i)
-           | False -> e))
-     | CApp (_, f, a) ->
-       mk_capp (c_subst index value f) (c_subst index value a)
-     | CLam (_, n0, bi, d, b) ->
-       mk_clam n0 bi (c_subst index value d) (c_subst (S index) value b)
-     | CPi (_, n0, bi, d, b) ->
-       mk_cpi n0 bi (c_subst index value d) (c_subst (S index) value b)
-     | CLet (_, n0, t0, v, b, nd) ->
-       mk_clet n0 (c_subst index value t0) (c_subst index value v)
-         (c_subst (S index) value b) nd
-     | CProj (_, n0, i, a) -> mk_cproj n0 i (c_subst index value a)
-     | CMData (_, a) -> mk_cmdata (c_subst index value a)
-     | _ -> e)
-
-(** val c_instantiate : cexpr -> cexpr -> cexpr **)
-
-let c_instantiate body value =
-  c_subst O value body
-
-(** val c_subst_many_go : nat -> nat -> cexpr list -> cexpr -> cexpr **)
-
-let rec c_subst_many_go index nvals values e =
-  match Nat.leb (ce_lbr e) index with
-  | True -> e
-  | False ->
-    (match e with
-     | CBVar (_, i) ->
-       (match Nat.ltb i index with
-        | True -> e
-        | False ->
-          (match nth_error values (sub i index) with
-           | Some value ->
-             (match index with
-              | O -> value
-              | S _ -> c_lift index O value)
-           | None -> mk_cbvar (sub i nvals)))
-     | CApp (_, f, a) ->
-       mk_capp (c_subst_many_go index nvals values f)
-         (c_subst_many_go index nvals values a)
-     | CLam (_, n0, bi, d, b) ->
-       mk_clam n0 bi (c_subst_many_go index nvals values d)
-         (c_subst_many_go (S index) nvals values b)
-     | CPi (_, n0, bi, d, b) ->
-       mk_cpi n0 bi (c_subst_many_go index nvals values d)
-         (c_subst_many_go (S index) nvals values b)
-     | CLet (_, n0, t0, v, b, nd) ->
-       mk_clet n0 (c_subst_many_go index nvals values t0)
-         (c_subst_many_go index nvals values v)
-         (c_subst_many_go (S index) nvals values b) nd
-     | CProj (_, n0, i, a) ->
-       mk_cproj n0 i (c_subst_many_go index nvals values a)
-     | CMData (_, a) -> mk_cmdata (c_subst_many_go index nvals values a)
-     | _ -> e)
-
-(** val c_subst_many : nat -> cexpr list -> cexpr -> cexpr **)
-
-let c_subst_many index values e =
-  match values with
-  | Nil -> e
-  | Cons (_, _) -> c_subst_many_go index (length values) values e
-
-(** val c_instantiate_many : cexpr -> cexpr list -> cexpr **)
-
-let c_instantiate_many body values =
-  c_subst_many O values body
-
-(** val c_subst_levels_go : name list -> level list -> cexpr -> cexpr **)
-
-let rec c_subst_levels_go ps us e = match e with
-| CSort (_, u) -> mk_csort (subst_level ps us u)
-| CConst (_, n0, ls) -> mk_cconst n0 (map (subst_level ps us) ls)
-| CApp (_, f, a) ->
-  mk_capp (c_subst_levels_go ps us f) (c_subst_levels_go ps us a)
-| CLam (_, n0, bi, d, b) ->
-  mk_clam n0 bi (c_subst_levels_go ps us d) (c_subst_levels_go ps us b)
-| CPi (_, n0, bi, d, b) ->
-  mk_cpi n0 bi (c_subst_levels_go ps us d) (c_subst_levels_go ps us b)
-| CLet (_, n0, t0, v, b, nd) ->
-  mk_clet n0 (c_subst_levels_go ps us t0) (c_subst_levels_go ps us v)
-    (c_subst_levels_go ps us b) nd
-| CProj (_, n0, i, a) -> mk_cproj n0 i (c_subst_levels_go ps us a)
-| CMData (_, a) -> mk_cmdata (c_subst_levels_go ps us a)
-| _ -> e
-
-(** val c_subst_levels : name list -> level list -> cexpr -> cexpr **)
-
-let c_subst_levels ps us e =
-  match ps with
-  | Nil -> e
-  | Cons (_, _) -> c_subst_levels_go ps us e
-
 (** val c_spine : cexpr -> cexpr list -> (cexpr, cexpr list) prod **)
 
 let rec c_spine e acc =
@@ -19234,21 +19127,6 @@ let rec c_apps f = function
 | Nil -> f
 | Cons (a, rest) -> c_apps (mk_capp f a) rest
 
-(** val c_beta_collect : cexpr -> cexpr list -> cexpr list -> cexpr **)
-
-let rec c_beta_collect head args values =
-  match args with
-  | Nil -> c_instantiate_many head values
-  | Cons (a, rest) ->
-    (match head with
-     | CLam (_, _, _, _, body) -> c_beta_collect body rest (Cons (a, values))
-     | _ -> c_apps (c_instantiate_many head values) (Cons (a, rest)))
-
-(** val c_beta : cexpr -> cexpr list -> cexpr **)
-
-let c_beta head args =
-  c_beta_collect head args Nil
-
 (** val c_dag_same : cexpr -> cexpr -> bool **)
 
 let c_dag_same t0 s =
@@ -19258,6 +19136,1163 @@ let c_dag_same t0 s =
      | Some id2 -> Coq_Pos.eqb id1 id2
      | None -> False)
   | None -> False
+
+type c_dmemo2 = cexpr PositiveMap.t PositiveMap.t
+
+type c_lmemo = cexpr PositiveMap.t
+
+(** val cm_lift_go :
+    nat -> nat -> positive -> cexpr -> c_dmemo2 -> positive -> ((cexpr,
+    c_dmemo2) prod, positive) prod **)
+
+let rec cm_lift_go amount cutoff ck e memo nid =
+  match Nat.leb (ce_lbr e) cutoff with
+  | True -> Pair ((Pair (e, memo)), nid)
+  | False ->
+    (match e with
+     | CBVar (_, i) ->
+       (match Nat.leb cutoff i with
+        | True -> Pair ((Pair ((mk_cbvar (add amount i)), memo)), nid)
+        | False -> Pair ((Pair (e, memo)), nid))
+     | CFVar (_, _) -> Pair ((Pair (e, memo)), nid)
+     | CMVar (_, _) -> Pair ((Pair (e, memo)), nid)
+     | CSort (_, _) -> Pair ((Pair (e, memo)), nid)
+     | CConst (_, _, _) -> Pair ((Pair (e, memo)), nid)
+     | CLit (_, _) -> Pair ((Pair (e, memo)), nid)
+     | _ ->
+       (match ce_dag e with
+        | Some eid ->
+          (match pmap2_find ck eid memo with
+           | Some v -> Pair ((Pair (v, memo)), nid)
+           | None ->
+             (match e with
+              | CApp (_, f, a) ->
+                let Pair (p, n1) = cm_lift_go amount cutoff ck f memo nid in
+                let Pair (f', m1) = p in
+                let Pair (p0, n2) = cm_lift_go amount cutoff ck a m1 n1 in
+                let Pair (a', m2) = p0 in
+                (match match c_dag_same f' f with
+                       | True -> c_dag_same a' a
+                       | False -> False with
+                 | True ->
+                   let p1 = Pair (e, m2) in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), n2)
+                 | False ->
+                   let p1 = Pair ((c_tag_dag n2 (mk_capp f' a')), m2) in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), nid'))
+              | CLam (_, n0, bi, d, b) ->
+                let Pair (p, n1) = cm_lift_go amount cutoff ck d memo nid in
+                let Pair (d', m1) = p in
+                let Pair (p0, n2) =
+                  cm_lift_go amount (S cutoff) (Coq_Pos.succ ck) b m1 n1
+                in
+                let Pair (b', m2) = p0 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p1 = Pair (e, m2) in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), n2)
+                 | False ->
+                   let p1 = Pair ((c_tag_dag n2 (mk_clam n0 bi d' b')), m2) in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), nid'))
+              | CPi (_, n0, bi, d, b) ->
+                let Pair (p, n1) = cm_lift_go amount cutoff ck d memo nid in
+                let Pair (d', m1) = p in
+                let Pair (p0, n2) =
+                  cm_lift_go amount (S cutoff) (Coq_Pos.succ ck) b m1 n1
+                in
+                let Pair (b', m2) = p0 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p1 = Pair (e, m2) in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), n2)
+                 | False ->
+                   let p1 = Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')), m2) in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), nid'))
+              | CLet (_, n0, t0, v, b, nd) ->
+                let Pair (p, n1) = cm_lift_go amount cutoff ck t0 memo nid in
+                let Pair (t', m1) = p in
+                let Pair (p0, n2) = cm_lift_go amount cutoff ck v m1 n1 in
+                let Pair (v', m2) = p0 in
+                let Pair (p1, n3) =
+                  cm_lift_go amount (S cutoff) (Coq_Pos.succ ck) b m2 n2
+                in
+                let Pair (b', m3) = p1 in
+                (match match match c_dag_same t' t0 with
+                             | True -> c_dag_same v' v
+                             | False -> False with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p2 = Pair (e, m3) in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), n3)
+                 | False ->
+                   let p2 = Pair ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)), m3)
+                   in
+                   let nid' = Coq_Pos.succ n3 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), nid'))
+              | CProj (_, n0, i, a) ->
+                let Pair (p, n1) = cm_lift_go amount cutoff ck a memo nid in
+                let Pair (a', m1) = p in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p0 = Pair (e, m1) in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), n1)
+                 | False ->
+                   let p0 = Pair ((c_tag_dag n1 (mk_cproj n0 i a')), m1) in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), nid'))
+              | CMData (_, a) ->
+                let Pair (p, n1) = cm_lift_go amount cutoff ck a memo nid in
+                let Pair (a', m1) = p in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p0 = Pair (e, m1) in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), n1)
+                 | False ->
+                   let p0 = Pair ((c_tag_dag n1 (mk_cmdata a')), m1) in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (pmap2_add ck eid r m'))), nid'))
+              | _ ->
+                let p = Pair (e, memo) in
+                let Pair (r, m') = p in
+                Pair ((Pair (r, (pmap2_add ck eid r m'))), nid)))
+        | None ->
+          (match e with
+           | CApp (_, f, a) ->
+             let Pair (p, n1) = cm_lift_go amount cutoff ck f memo nid in
+             let Pair (f', m1) = p in
+             let Pair (p0, n2) = cm_lift_go amount cutoff ck a m1 n1 in
+             let Pair (a', m2) = p0 in
+             (match match c_dag_same f' f with
+                    | True -> c_dag_same a' a
+                    | False -> False with
+              | True -> Pair ((Pair (e, m2)), n2)
+              | False ->
+                Pair ((Pair ((c_tag_dag n2 (mk_capp f' a')), m2)),
+                  (Coq_Pos.succ n2)))
+           | CLam (_, n0, bi, d, b) ->
+             let Pair (p, n1) = cm_lift_go amount cutoff ck d memo nid in
+             let Pair (d', m1) = p in
+             let Pair (p0, n2) =
+               cm_lift_go amount (S cutoff) (Coq_Pos.succ ck) b m1 n1
+             in
+             let Pair (b', m2) = p0 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair (e, m2)), n2)
+              | False ->
+                Pair ((Pair ((c_tag_dag n2 (mk_clam n0 bi d' b')), m2)),
+                  (Coq_Pos.succ n2)))
+           | CPi (_, n0, bi, d, b) ->
+             let Pair (p, n1) = cm_lift_go amount cutoff ck d memo nid in
+             let Pair (d', m1) = p in
+             let Pair (p0, n2) =
+               cm_lift_go amount (S cutoff) (Coq_Pos.succ ck) b m1 n1
+             in
+             let Pair (b', m2) = p0 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair (e, m2)), n2)
+              | False ->
+                Pair ((Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')), m2)),
+                  (Coq_Pos.succ n2)))
+           | CLet (_, n0, t0, v, b, nd) ->
+             let Pair (p, n1) = cm_lift_go amount cutoff ck t0 memo nid in
+             let Pair (t', m1) = p in
+             let Pair (p0, n2) = cm_lift_go amount cutoff ck v m1 n1 in
+             let Pair (v', m2) = p0 in
+             let Pair (p1, n3) =
+               cm_lift_go amount (S cutoff) (Coq_Pos.succ ck) b m2 n2
+             in
+             let Pair (b', m3) = p1 in
+             (match match match c_dag_same t' t0 with
+                          | True -> c_dag_same v' v
+                          | False -> False with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair (e, m3)), n3)
+              | False ->
+                Pair ((Pair ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)), m3)),
+                  (Coq_Pos.succ n3)))
+           | CProj (_, n0, i, a) ->
+             let Pair (p, n1) = cm_lift_go amount cutoff ck a memo nid in
+             let Pair (a', m1) = p in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair (e, m1)), n1)
+              | False ->
+                Pair ((Pair ((c_tag_dag n1 (mk_cproj n0 i a')), m1)),
+                  (Coq_Pos.succ n1)))
+           | CMData (_, a) ->
+             let Pair (p, n1) = cm_lift_go amount cutoff ck a memo nid in
+             let Pair (a', m1) = p in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair (e, m1)), n1)
+              | False ->
+                Pair ((Pair ((c_tag_dag n1 (mk_cmdata a')), m1)),
+                  (Coq_Pos.succ n1)))
+           | _ -> Pair ((Pair (e, memo)), nid))))
+
+(** val cm_lift_id :
+    nat -> nat -> cexpr -> positive -> (cexpr, positive) prod **)
+
+let cm_lift_id amount cutoff e nid =
+  match amount with
+  | O -> Pair (e, nid)
+  | S _ ->
+    (match Nat.leb (ce_lbr e) cutoff with
+     | True -> Pair (e, nid)
+     | False ->
+       let Pair (p, nid') =
+         cm_lift_go amount cutoff (Coq_Pos.of_succ_nat cutoff) e
+           PositiveMap.empty nid
+       in
+       let Pair (r, _) = p in Pair (r, nid'))
+
+(** val cm_subst_go :
+    nat -> positive -> cexpr -> cexpr -> c_dmemo2 -> c_lmemo -> positive ->
+    (((cexpr, c_dmemo2) prod, c_lmemo) prod, positive) prod **)
+
+let rec cm_subst_go index ik value e memo lmemo nid =
+  match Nat.leb (ce_lbr e) index with
+  | True -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+  | False ->
+    (match e with
+     | CBVar (_, i) ->
+       (match Nat.eqb i index with
+        | True ->
+          (match index with
+           | O -> Pair ((Pair ((Pair (value, memo)), lmemo)), nid)
+           | S _ ->
+             (match Nat.eqb (ce_lbr value) O with
+              | True -> Pair ((Pair ((Pair (value, memo)), lmemo)), nid)
+              | False ->
+                (match PositiveMap.find ik lmemo with
+                 | Some v' -> Pair ((Pair ((Pair (v', memo)), lmemo)), nid)
+                 | None ->
+                   let Pair (v', nid') = cm_lift_id index O value nid in
+                   Pair ((Pair ((Pair (v', memo)),
+                   (PositiveMap.add ik v' lmemo))), nid'))))
+        | False ->
+          (match Nat.ltb index i with
+           | True ->
+             Pair ((Pair ((Pair ((mk_cbvar (Nat.pred i)), memo)), lmemo)),
+               nid)
+           | False -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)))
+     | CFVar (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CMVar (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CSort (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CConst (_, _, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CLit (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | _ ->
+       (match ce_dag e with
+        | Some eid ->
+          (match pmap2_find ik eid memo with
+           | Some v -> Pair ((Pair ((Pair (v, memo)), lmemo)), nid)
+           | None ->
+             (match e with
+              | CApp (_, f, a) ->
+                let Pair (p, n1) = cm_subst_go index ik value f memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (f', m1) = p0 in
+                let Pair (p1, n2) = cm_subst_go index ik value a m1 l1 n1 in
+                let Pair (p2, l2) = p1 in
+                let Pair (a', m2) = p2 in
+                (match match c_dag_same f' f with
+                       | True -> c_dag_same a' a
+                       | False -> False with
+                 | True ->
+                   let p3 = Pair ((Pair (e, m2)), l2) in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n2)
+                 | False ->
+                   let p3 = Pair ((Pair ((c_tag_dag n2 (mk_capp f' a')),
+                     m2)), l2)
+                   in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CLam (_, n0, bi, d, b) ->
+                let Pair (p, n1) = cm_subst_go index ik value d memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (d', m1) = p0 in
+                let Pair (p1, n2) =
+                  cm_subst_go (S index) (Coq_Pos.succ ik) value b m1 l1 n1
+                in
+                let Pair (p2, l2) = p1 in
+                let Pair (b', m2) = p2 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p3 = Pair ((Pair (e, m2)), l2) in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n2)
+                 | False ->
+                   let p3 = Pair ((Pair
+                     ((c_tag_dag n2 (mk_clam n0 bi d' b')), m2)), l2)
+                   in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CPi (_, n0, bi, d, b) ->
+                let Pair (p, n1) = cm_subst_go index ik value d memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (d', m1) = p0 in
+                let Pair (p1, n2) =
+                  cm_subst_go (S index) (Coq_Pos.succ ik) value b m1 l1 n1
+                in
+                let Pair (p2, l2) = p1 in
+                let Pair (b', m2) = p2 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p3 = Pair ((Pair (e, m2)), l2) in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n2)
+                 | False ->
+                   let p3 = Pair ((Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')),
+                     m2)), l2)
+                   in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CLet (_, n0, t0, v, b, nd) ->
+                let Pair (p, n1) =
+                  cm_subst_go index ik value t0 memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (t', m1) = p0 in
+                let Pair (p1, n2) = cm_subst_go index ik value v m1 l1 n1 in
+                let Pair (p2, l2) = p1 in
+                let Pair (v', m2) = p2 in
+                let Pair (p3, n3) =
+                  cm_subst_go (S index) (Coq_Pos.succ ik) value b m2 l2 n2
+                in
+                let Pair (p4, l3) = p3 in
+                let Pair (b', m3) = p4 in
+                (match match match c_dag_same t' t0 with
+                             | True -> c_dag_same v' v
+                             | False -> False with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p5 = Pair ((Pair (e, m3)), l3) in
+                   let Pair (p6, l') = p5 in
+                   let Pair (r, m') = p6 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n3)
+                 | False ->
+                   let p5 = Pair ((Pair
+                     ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)), m3)), l3)
+                   in
+                   let nid' = Coq_Pos.succ n3 in
+                   let Pair (p6, l') = p5 in
+                   let Pair (r, m') = p6 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CProj (_, n0, i, a) ->
+                let Pair (p, n1) = cm_subst_go index ik value a memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (a', m1) = p0 in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p1 = Pair ((Pair (e, m1)), l1) in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n1)
+                 | False ->
+                   let p1 = Pair ((Pair ((c_tag_dag n1 (mk_cproj n0 i a')),
+                     m1)), l1)
+                   in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CMData (_, a) ->
+                let Pair (p, n1) = cm_subst_go index ik value a memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (a', m1) = p0 in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p1 = Pair ((Pair (e, m1)), l1) in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n1)
+                 | False ->
+                   let p1 = Pair ((Pair ((c_tag_dag n1 (mk_cmdata a')), m1)),
+                     l1)
+                   in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | _ ->
+                let p = Pair ((Pair (e, memo)), lmemo) in
+                let Pair (p0, l') = p in
+                let Pair (r, m') = p0 in
+                Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), nid)))
+        | None ->
+          (match e with
+           | CApp (_, f, a) ->
+             let Pair (p, n1) = cm_subst_go index ik value f memo lmemo nid in
+             let Pair (p0, l1) = p in
+             let Pair (f', m1) = p0 in
+             let Pair (p1, n2) = cm_subst_go index ik value a m1 l1 n1 in
+             let Pair (p2, l2) = p1 in
+             let Pair (a', m2) = p2 in
+             (match match c_dag_same f' f with
+                    | True -> c_dag_same a' a
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m2)), l2)), n2)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n2 (mk_capp f' a')), m2)),
+                  l2)), (Coq_Pos.succ n2)))
+           | CLam (_, n0, bi, d, b) ->
+             let Pair (p, n1) = cm_subst_go index ik value d memo lmemo nid in
+             let Pair (p0, l1) = p in
+             let Pair (d', m1) = p0 in
+             let Pair (p1, n2) =
+               cm_subst_go (S index) (Coq_Pos.succ ik) value b m1 l1 n1
+             in
+             let Pair (p2, l2) = p1 in
+             let Pair (b', m2) = p2 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m2)), l2)), n2)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n2 (mk_clam n0 bi d' b')),
+                  m2)), l2)), (Coq_Pos.succ n2)))
+           | CPi (_, n0, bi, d, b) ->
+             let Pair (p, n1) = cm_subst_go index ik value d memo lmemo nid in
+             let Pair (p0, l1) = p in
+             let Pair (d', m1) = p0 in
+             let Pair (p1, n2) =
+               cm_subst_go (S index) (Coq_Pos.succ ik) value b m1 l1 n1
+             in
+             let Pair (p2, l2) = p1 in
+             let Pair (b', m2) = p2 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m2)), l2)), n2)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')),
+                  m2)), l2)), (Coq_Pos.succ n2)))
+           | CLet (_, n0, t0, v, b, nd) ->
+             let Pair (p, n1) = cm_subst_go index ik value t0 memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (t', m1) = p0 in
+             let Pair (p1, n2) = cm_subst_go index ik value v m1 l1 n1 in
+             let Pair (p2, l2) = p1 in
+             let Pair (v', m2) = p2 in
+             let Pair (p3, n3) =
+               cm_subst_go (S index) (Coq_Pos.succ ik) value b m2 l2 n2
+             in
+             let Pair (p4, l3) = p3 in
+             let Pair (b', m3) = p4 in
+             (match match match c_dag_same t' t0 with
+                          | True -> c_dag_same v' v
+                          | False -> False with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m3)), l3)), n3)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)),
+                  m3)), l3)), (Coq_Pos.succ n3)))
+           | CProj (_, n0, i, a) ->
+             let Pair (p, n1) = cm_subst_go index ik value a memo lmemo nid in
+             let Pair (p0, l1) = p in
+             let Pair (a', m1) = p0 in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair ((Pair (e, m1)), l1)), n1)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n1 (mk_cproj n0 i a')), m1)),
+                  l1)), (Coq_Pos.succ n1)))
+           | CMData (_, a) ->
+             let Pair (p, n1) = cm_subst_go index ik value a memo lmemo nid in
+             let Pair (p0, l1) = p in
+             let Pair (a', m1) = p0 in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair ((Pair (e, m1)), l1)), n1)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n1 (mk_cmdata a')), m1)),
+                  l1)), (Coq_Pos.succ n1)))
+           | _ -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid))))
+
+(** val cm_subst_id :
+    nat -> cexpr -> cexpr -> positive -> (cexpr, positive) prod **)
+
+let cm_subst_id index value e nid =
+  match Nat.leb (ce_lbr e) index with
+  | True -> Pair (e, nid)
+  | False ->
+    let Pair (p, nid') =
+      cm_subst_go index (Coq_Pos.of_succ_nat index) value e PositiveMap.empty
+        PositiveMap.empty nid
+    in
+    let Pair (p0, _) = p in let Pair (r, _) = p0 in Pair (r, nid')
+
+(** val cm_instantiate_id :
+    cexpr -> cexpr -> positive -> (cexpr, positive) prod **)
+
+let cm_instantiate_id body value nid =
+  cm_subst_id O value body nid
+
+(** val cm_subst_many_go :
+    nat -> positive -> nat -> cexpr list -> cexpr -> c_dmemo2 -> c_dmemo2 ->
+    positive -> (((cexpr, c_dmemo2) prod, c_dmemo2) prod, positive) prod **)
+
+let rec cm_subst_many_go index ik nvals values e memo lmemo nid =
+  match Nat.leb (ce_lbr e) index with
+  | True -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+  | False ->
+    (match e with
+     | CBVar (_, i) ->
+       (match Nat.ltb i index with
+        | True -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+        | False ->
+          let pos = sub i index in
+          (match nth_error values pos with
+           | Some value ->
+             (match index with
+              | O -> Pair ((Pair ((Pair (value, memo)), lmemo)), nid)
+              | S _ ->
+                (match Nat.eqb (ce_lbr value) O with
+                 | True -> Pair ((Pair ((Pair (value, memo)), lmemo)), nid)
+                 | False ->
+                   let pk = Coq_Pos.of_succ_nat pos in
+                   (match pmap2_find ik pk lmemo with
+                    | Some v' -> Pair ((Pair ((Pair (v', memo)), lmemo)), nid)
+                    | None ->
+                      let Pair (v', nid') = cm_lift_id index O value nid in
+                      Pair ((Pair ((Pair (v', memo)),
+                      (pmap2_add ik pk v' lmemo))), nid'))))
+           | None ->
+             Pair ((Pair ((Pair ((mk_cbvar (sub i nvals)), memo)), lmemo)),
+               nid)))
+     | CFVar (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CMVar (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CSort (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CConst (_, _, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | CLit (_, _) -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid)
+     | _ ->
+       (match ce_dag e with
+        | Some eid ->
+          (match pmap2_find ik eid memo with
+           | Some v -> Pair ((Pair ((Pair (v, memo)), lmemo)), nid)
+           | None ->
+             (match e with
+              | CApp (_, f, a) ->
+                let Pair (p, n1) =
+                  cm_subst_many_go index ik nvals values f memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (f', m1) = p0 in
+                let Pair (p1, n2) =
+                  cm_subst_many_go index ik nvals values a m1 l1 n1
+                in
+                let Pair (p2, l2) = p1 in
+                let Pair (a', m2) = p2 in
+                (match match c_dag_same f' f with
+                       | True -> c_dag_same a' a
+                       | False -> False with
+                 | True ->
+                   let p3 = Pair ((Pair (e, m2)), l2) in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n2)
+                 | False ->
+                   let p3 = Pair ((Pair ((c_tag_dag n2 (mk_capp f' a')),
+                     m2)), l2)
+                   in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CLam (_, n0, bi, d, b) ->
+                let Pair (p, n1) =
+                  cm_subst_many_go index ik nvals values d memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (d', m1) = p0 in
+                let Pair (p1, n2) =
+                  cm_subst_many_go (S index) (Coq_Pos.succ ik) nvals values b
+                    m1 l1 n1
+                in
+                let Pair (p2, l2) = p1 in
+                let Pair (b', m2) = p2 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p3 = Pair ((Pair (e, m2)), l2) in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n2)
+                 | False ->
+                   let p3 = Pair ((Pair
+                     ((c_tag_dag n2 (mk_clam n0 bi d' b')), m2)), l2)
+                   in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CPi (_, n0, bi, d, b) ->
+                let Pair (p, n1) =
+                  cm_subst_many_go index ik nvals values d memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (d', m1) = p0 in
+                let Pair (p1, n2) =
+                  cm_subst_many_go (S index) (Coq_Pos.succ ik) nvals values b
+                    m1 l1 n1
+                in
+                let Pair (p2, l2) = p1 in
+                let Pair (b', m2) = p2 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p3 = Pair ((Pair (e, m2)), l2) in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n2)
+                 | False ->
+                   let p3 = Pair ((Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')),
+                     m2)), l2)
+                   in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (p4, l') = p3 in
+                   let Pair (r, m') = p4 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CLet (_, n0, t0, v, b, nd) ->
+                let Pair (p, n1) =
+                  cm_subst_many_go index ik nvals values t0 memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (t', m1) = p0 in
+                let Pair (p1, n2) =
+                  cm_subst_many_go index ik nvals values v m1 l1 n1
+                in
+                let Pair (p2, l2) = p1 in
+                let Pair (v', m2) = p2 in
+                let Pair (p3, n3) =
+                  cm_subst_many_go (S index) (Coq_Pos.succ ik) nvals values b
+                    m2 l2 n2
+                in
+                let Pair (p4, l3) = p3 in
+                let Pair (b', m3) = p4 in
+                (match match match c_dag_same t' t0 with
+                             | True -> c_dag_same v' v
+                             | False -> False with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p5 = Pair ((Pair (e, m3)), l3) in
+                   let Pair (p6, l') = p5 in
+                   let Pair (r, m') = p6 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n3)
+                 | False ->
+                   let p5 = Pair ((Pair
+                     ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)), m3)), l3)
+                   in
+                   let nid' = Coq_Pos.succ n3 in
+                   let Pair (p6, l') = p5 in
+                   let Pair (r, m') = p6 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CProj (_, n0, i, a) ->
+                let Pair (p, n1) =
+                  cm_subst_many_go index ik nvals values a memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (a', m1) = p0 in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p1 = Pair ((Pair (e, m1)), l1) in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n1)
+                 | False ->
+                   let p1 = Pair ((Pair ((c_tag_dag n1 (mk_cproj n0 i a')),
+                     m1)), l1)
+                   in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | CMData (_, a) ->
+                let Pair (p, n1) =
+                  cm_subst_many_go index ik nvals values a memo lmemo nid
+                in
+                let Pair (p0, l1) = p in
+                let Pair (a', m1) = p0 in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p1 = Pair ((Pair (e, m1)), l1) in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), n1)
+                 | False ->
+                   let p1 = Pair ((Pair ((c_tag_dag n1 (mk_cmdata a')), m1)),
+                     l1)
+                   in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (p2, l') = p1 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')),
+                   nid'))
+              | _ ->
+                let p = Pair ((Pair (e, memo)), lmemo) in
+                let Pair (p0, l') = p in
+                let Pair (r, m') = p0 in
+                Pair ((Pair ((Pair (r, (pmap2_add ik eid r m'))), l')), nid)))
+        | None ->
+          (match e with
+           | CApp (_, f, a) ->
+             let Pair (p, n1) =
+               cm_subst_many_go index ik nvals values f memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (f', m1) = p0 in
+             let Pair (p1, n2) =
+               cm_subst_many_go index ik nvals values a m1 l1 n1
+             in
+             let Pair (p2, l2) = p1 in
+             let Pair (a', m2) = p2 in
+             (match match c_dag_same f' f with
+                    | True -> c_dag_same a' a
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m2)), l2)), n2)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n2 (mk_capp f' a')), m2)),
+                  l2)), (Coq_Pos.succ n2)))
+           | CLam (_, n0, bi, d, b) ->
+             let Pair (p, n1) =
+               cm_subst_many_go index ik nvals values d memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (d', m1) = p0 in
+             let Pair (p1, n2) =
+               cm_subst_many_go (S index) (Coq_Pos.succ ik) nvals values b m1
+                 l1 n1
+             in
+             let Pair (p2, l2) = p1 in
+             let Pair (b', m2) = p2 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m2)), l2)), n2)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n2 (mk_clam n0 bi d' b')),
+                  m2)), l2)), (Coq_Pos.succ n2)))
+           | CPi (_, n0, bi, d, b) ->
+             let Pair (p, n1) =
+               cm_subst_many_go index ik nvals values d memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (d', m1) = p0 in
+             let Pair (p1, n2) =
+               cm_subst_many_go (S index) (Coq_Pos.succ ik) nvals values b m1
+                 l1 n1
+             in
+             let Pair (p2, l2) = p1 in
+             let Pair (b', m2) = p2 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m2)), l2)), n2)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')),
+                  m2)), l2)), (Coq_Pos.succ n2)))
+           | CLet (_, n0, t0, v, b, nd) ->
+             let Pair (p, n1) =
+               cm_subst_many_go index ik nvals values t0 memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (t', m1) = p0 in
+             let Pair (p1, n2) =
+               cm_subst_many_go index ik nvals values v m1 l1 n1
+             in
+             let Pair (p2, l2) = p1 in
+             let Pair (v', m2) = p2 in
+             let Pair (p3, n3) =
+               cm_subst_many_go (S index) (Coq_Pos.succ ik) nvals values b m2
+                 l2 n2
+             in
+             let Pair (p4, l3) = p3 in
+             let Pair (b', m3) = p4 in
+             (match match match c_dag_same t' t0 with
+                          | True -> c_dag_same v' v
+                          | False -> False with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair ((Pair (e, m3)), l3)), n3)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)),
+                  m3)), l3)), (Coq_Pos.succ n3)))
+           | CProj (_, n0, i, a) ->
+             let Pair (p, n1) =
+               cm_subst_many_go index ik nvals values a memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (a', m1) = p0 in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair ((Pair (e, m1)), l1)), n1)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n1 (mk_cproj n0 i a')), m1)),
+                  l1)), (Coq_Pos.succ n1)))
+           | CMData (_, a) ->
+             let Pair (p, n1) =
+               cm_subst_many_go index ik nvals values a memo lmemo nid
+             in
+             let Pair (p0, l1) = p in
+             let Pair (a', m1) = p0 in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair ((Pair (e, m1)), l1)), n1)
+              | False ->
+                Pair ((Pair ((Pair ((c_tag_dag n1 (mk_cmdata a')), m1)),
+                  l1)), (Coq_Pos.succ n1)))
+           | _ -> Pair ((Pair ((Pair (e, memo)), lmemo)), nid))))
+
+(** val cm_subst_many_id :
+    nat -> cexpr list -> cexpr -> positive -> (cexpr, positive) prod **)
+
+let cm_subst_many_id index values e nid =
+  match values with
+  | Nil -> Pair (e, nid)
+  | Cons (v, l) ->
+    (match l with
+     | Nil -> cm_subst_id index v e nid
+     | Cons (_, _) ->
+       (match Nat.leb (ce_lbr e) index with
+        | True -> Pair (e, nid)
+        | False ->
+          let Pair (p, nid') =
+            cm_subst_many_go index (Coq_Pos.of_succ_nat index)
+              (length values) values e PositiveMap.empty PositiveMap.empty nid
+          in
+          let Pair (p0, _) = p in let Pair (r, _) = p0 in Pair (r, nid')))
+
+(** val cm_instantiate_many_id :
+    cexpr -> cexpr list -> positive -> (cexpr, positive) prod **)
+
+let cm_instantiate_many_id body values nid =
+  cm_subst_many_id O values body nid
+
+(** val cm_subst_levels_go :
+    name list -> level list -> cexpr -> cexpr PositiveMap.t -> positive ->
+    ((cexpr, cexpr PositiveMap.t) prod, positive) prod **)
+
+let rec cm_subst_levels_go ps us e memo nid =
+  match negb (ce_hlp e) with
+  | True -> Pair ((Pair (e, memo)), nid)
+  | False ->
+    (match e with
+     | CBVar (_, _) -> Pair ((Pair (e, memo)), nid)
+     | CFVar (_, _) -> Pair ((Pair (e, memo)), nid)
+     | CMVar (_, _) -> Pair ((Pair (e, memo)), nid)
+     | CSort (_, u) ->
+       let u' = subst_level ps us u in
+       (match level_eqb u' u with
+        | True -> Pair ((Pair (e, memo)), nid)
+        | False -> Pair ((Pair ((mk_csort u'), memo)), nid))
+     | CConst (_, n0, ls) ->
+       (match ls with
+        | Nil -> Pair ((Pair (e, memo)), nid)
+        | Cons (_, _) ->
+          let ls' = map (subst_level ps us) ls in
+          (match list_eqb level_eqb ls' ls with
+           | True -> Pair ((Pair (e, memo)), nid)
+           | False -> Pair ((Pair ((mk_cconst n0 ls'), memo)), nid)))
+     | CLit (_, _) -> Pair ((Pair (e, memo)), nid)
+     | _ ->
+       (match ce_dag e with
+        | Some eid ->
+          (match PositiveMap.find eid memo with
+           | Some v -> Pair ((Pair (v, memo)), nid)
+           | None ->
+             (match e with
+              | CApp (_, f, a) ->
+                let Pair (p, n1) = cm_subst_levels_go ps us f memo nid in
+                let Pair (f', m1) = p in
+                let Pair (p0, n2) = cm_subst_levels_go ps us a m1 n1 in
+                let Pair (a', m2) = p0 in
+                (match match c_dag_same f' f with
+                       | True -> c_dag_same a' a
+                       | False -> False with
+                 | True ->
+                   let p1 = Pair (e, m2) in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), n2)
+                 | False ->
+                   let p1 = Pair ((c_tag_dag n2 (mk_capp f' a')), m2) in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), nid'))
+              | CLam (_, n0, bi, d, b) ->
+                let Pair (p, n1) = cm_subst_levels_go ps us d memo nid in
+                let Pair (d', m1) = p in
+                let Pair (p0, n2) = cm_subst_levels_go ps us b m1 n1 in
+                let Pair (b', m2) = p0 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p1 = Pair (e, m2) in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), n2)
+                 | False ->
+                   let p1 = Pair ((c_tag_dag n2 (mk_clam n0 bi d' b')), m2) in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), nid'))
+              | CPi (_, n0, bi, d, b) ->
+                let Pair (p, n1) = cm_subst_levels_go ps us d memo nid in
+                let Pair (d', m1) = p in
+                let Pair (p0, n2) = cm_subst_levels_go ps us b m1 n1 in
+                let Pair (b', m2) = p0 in
+                (match match c_dag_same d' d with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p1 = Pair (e, m2) in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), n2)
+                 | False ->
+                   let p1 = Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')), m2) in
+                   let nid' = Coq_Pos.succ n2 in
+                   let Pair (r, m') = p1 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), nid'))
+              | CLet (_, n0, t0, v, b, nd) ->
+                let Pair (p, n1) = cm_subst_levels_go ps us t0 memo nid in
+                let Pair (t', m1) = p in
+                let Pair (p0, n2) = cm_subst_levels_go ps us v m1 n1 in
+                let Pair (v', m2) = p0 in
+                let Pair (p1, n3) = cm_subst_levels_go ps us b m2 n2 in
+                let Pair (b', m3) = p1 in
+                (match match match c_dag_same t' t0 with
+                             | True -> c_dag_same v' v
+                             | False -> False with
+                       | True -> c_dag_same b' b
+                       | False -> False with
+                 | True ->
+                   let p2 = Pair (e, m3) in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), n3)
+                 | False ->
+                   let p2 = Pair ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)), m3)
+                   in
+                   let nid' = Coq_Pos.succ n3 in
+                   let Pair (r, m') = p2 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), nid'))
+              | CProj (_, n0, i, a) ->
+                let Pair (p, n1) = cm_subst_levels_go ps us a memo nid in
+                let Pair (a', m1) = p in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p0 = Pair (e, m1) in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), n1)
+                 | False ->
+                   let p0 = Pair ((c_tag_dag n1 (mk_cproj n0 i a')), m1) in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), nid'))
+              | CMData (_, a) ->
+                let Pair (p, n1) = cm_subst_levels_go ps us a memo nid in
+                let Pair (a', m1) = p in
+                (match c_dag_same a' a with
+                 | True ->
+                   let p0 = Pair (e, m1) in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), n1)
+                 | False ->
+                   let p0 = Pair ((c_tag_dag n1 (mk_cmdata a')), m1) in
+                   let nid' = Coq_Pos.succ n1 in
+                   let Pair (r, m') = p0 in
+                   Pair ((Pair (r, (PositiveMap.add eid r m'))), nid'))
+              | _ ->
+                let p = Pair (e, memo) in
+                let Pair (r, m') = p in
+                Pair ((Pair (r, (PositiveMap.add eid r m'))), nid)))
+        | None ->
+          (match e with
+           | CApp (_, f, a) ->
+             let Pair (p, n1) = cm_subst_levels_go ps us f memo nid in
+             let Pair (f', m1) = p in
+             let Pair (p0, n2) = cm_subst_levels_go ps us a m1 n1 in
+             let Pair (a', m2) = p0 in
+             (match match c_dag_same f' f with
+                    | True -> c_dag_same a' a
+                    | False -> False with
+              | True -> Pair ((Pair (e, m2)), n2)
+              | False ->
+                Pair ((Pair ((c_tag_dag n2 (mk_capp f' a')), m2)),
+                  (Coq_Pos.succ n2)))
+           | CLam (_, n0, bi, d, b) ->
+             let Pair (p, n1) = cm_subst_levels_go ps us d memo nid in
+             let Pair (d', m1) = p in
+             let Pair (p0, n2) = cm_subst_levels_go ps us b m1 n1 in
+             let Pair (b', m2) = p0 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair (e, m2)), n2)
+              | False ->
+                Pair ((Pair ((c_tag_dag n2 (mk_clam n0 bi d' b')), m2)),
+                  (Coq_Pos.succ n2)))
+           | CPi (_, n0, bi, d, b) ->
+             let Pair (p, n1) = cm_subst_levels_go ps us d memo nid in
+             let Pair (d', m1) = p in
+             let Pair (p0, n2) = cm_subst_levels_go ps us b m1 n1 in
+             let Pair (b', m2) = p0 in
+             (match match c_dag_same d' d with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair (e, m2)), n2)
+              | False ->
+                Pair ((Pair ((c_tag_dag n2 (mk_cpi n0 bi d' b')), m2)),
+                  (Coq_Pos.succ n2)))
+           | CLet (_, n0, t0, v, b, nd) ->
+             let Pair (p, n1) = cm_subst_levels_go ps us t0 memo nid in
+             let Pair (t', m1) = p in
+             let Pair (p0, n2) = cm_subst_levels_go ps us v m1 n1 in
+             let Pair (v', m2) = p0 in
+             let Pair (p1, n3) = cm_subst_levels_go ps us b m2 n2 in
+             let Pair (b', m3) = p1 in
+             (match match match c_dag_same t' t0 with
+                          | True -> c_dag_same v' v
+                          | False -> False with
+                    | True -> c_dag_same b' b
+                    | False -> False with
+              | True -> Pair ((Pair (e, m3)), n3)
+              | False ->
+                Pair ((Pair ((c_tag_dag n3 (mk_clet n0 t' v' b' nd)), m3)),
+                  (Coq_Pos.succ n3)))
+           | CProj (_, n0, i, a) ->
+             let Pair (p, n1) = cm_subst_levels_go ps us a memo nid in
+             let Pair (a', m1) = p in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair (e, m1)), n1)
+              | False ->
+                Pair ((Pair ((c_tag_dag n1 (mk_cproj n0 i a')), m1)),
+                  (Coq_Pos.succ n1)))
+           | CMData (_, a) ->
+             let Pair (p, n1) = cm_subst_levels_go ps us a memo nid in
+             let Pair (a', m1) = p in
+             (match c_dag_same a' a with
+              | True -> Pair ((Pair (e, m1)), n1)
+              | False ->
+                Pair ((Pair ((c_tag_dag n1 (mk_cmdata a')), m1)),
+                  (Coq_Pos.succ n1)))
+           | _ -> Pair ((Pair (e, memo)), nid))))
+
+(** val c_levels_are_params : name list -> level list -> bool **)
+
+let rec c_levels_are_params ps us =
+  match ps with
+  | Nil -> (match us with
+            | Nil -> True
+            | Cons (_, _) -> False)
+  | Cons (p, ps') ->
+    (match us with
+     | Nil -> False
+     | Cons (l, us') ->
+       (match l with
+        | LParam q ->
+          (match name_eqb p q with
+           | True -> c_levels_are_params ps' us'
+           | False -> False)
+        | _ -> False))
+
+(** val cm_subst_levels_id :
+    name list -> level list -> cexpr -> positive -> (cexpr, positive) prod **)
+
+let cm_subst_levels_id ps us e nid =
+  match ps with
+  | Nil -> Pair (e, nid)
+  | Cons (_, _) ->
+    (match match negb (ce_hlp e) with
+           | True -> True
+           | False -> c_levels_are_params ps us with
+     | True -> Pair (e, nid)
+     | False ->
+       let Pair (p, nid') = cm_subst_levels_go ps us e PositiveMap.empty nid
+       in
+       let Pair (r, _) = p in Pair (r, nid'))
+
+(** val cm_apps_id :
+    cexpr -> cexpr list -> positive -> (cexpr, positive) prod **)
+
+let rec cm_apps_id head args nid =
+  match args with
+  | Nil -> Pair (head, nid)
+  | Cons (a, rest) ->
+    cm_apps_id (c_tag_dag nid (mk_capp head a)) rest (Coq_Pos.succ nid)
+
+(** val cm_beta_collect_id :
+    cexpr -> cexpr list -> cexpr list -> positive -> (cexpr, positive) prod **)
+
+let rec cm_beta_collect_id head args values nid =
+  match args with
+  | Nil -> cm_instantiate_many_id head values nid
+  | Cons (a, rest) ->
+    (match head with
+     | CLam (_, _, _, _, body) ->
+       cm_beta_collect_id body rest (Cons (a, values)) nid
+     | _ ->
+       let Pair (h', n1) = cm_instantiate_many_id head values nid in
+       cm_apps_id h' (Cons (a, rest)) n1)
+
+(** val cm_beta_id :
+    cexpr -> cexpr list -> positive -> (cexpr, positive) prod **)
+
+let cm_beta_id head args nid =
+  cm_beta_collect_id head args Nil nid
 
 (** val c_alpha : nat -> cexpr -> cexpr -> (bool, nat) prod **)
 
@@ -19357,24 +20392,8 @@ let c_alpha_eq t0 s =
       (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
       (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
       (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-      (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
       (S (S (S (S (S (S (S (S (S (S (S
-      O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+      O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       t0 s)
 
 (** val c_expr_eqb : cexpr -> cexpr -> bool **)
@@ -19454,6 +20473,33 @@ let rec c_expr_eqb t0 s =
         | CLit (_, b) -> literal_eqb a b
         | _ -> False))
 
+(** val c_level_is_zero : level -> bool option **)
+
+let rec c_level_is_zero = function
+| LZero -> Some True
+| LSucc _ -> Some False
+| LMax (a, b) ->
+  (match c_level_is_zero a with
+   | Some b0 ->
+     (match b0 with
+      | True -> c_level_is_zero b
+      | False -> Some False)
+   | None ->
+     (match c_level_is_zero b with
+      | Some b0 -> (match b0 with
+                    | True -> None
+                    | False -> Some False)
+      | None -> None))
+| LIMax (_, b) -> c_level_is_zero b
+| _ -> None
+
+(** val c_is_prop_level : nat -> level -> bool result **)
+
+let c_is_prop_level fuel u =
+  match c_level_is_zero u with
+  | Some b -> Accept b
+  | None -> level_equiv fuel u LZero
+
 (** val c_nat_value : cexpr -> n option **)
 
 let c_nat_value = function
@@ -19482,6 +20528,15 @@ let c_is_true = function
 | CConst (_, n0, l) ->
   (match l with
    | Nil -> name_eqb n0 core_true_name
+   | Cons (_, _) -> False)
+| _ -> False
+
+(** val c_is_false : cexpr -> bool **)
+
+let c_is_false = function
+| CConst (_, n0, l) ->
+  (match l with
+   | Nil -> name_eqb n0 core_false_name
    | Cons (_, _) -> False)
 | _ -> False
 
@@ -19588,49 +20643,6 @@ let c_arena_ref tbl id =
   | Some e -> Accept e
   | None -> Reject MalformedDeclaration
 
-(** val c_arena_compile_node :
-    bool -> bool -> c_arena_table -> positive -> dag_node -> cexpr result **)
-
-let c_arena_compile_node nat_ready str_ready tbl id = function
-| DBVar i -> Accept (c_tag_dag id (mk_cbvar i))
-| DFVar n0 -> Accept (c_tag_dag id (mk_cfvar n0))
-| DMVar n0 -> Accept (c_tag_dag id (mk_cmvar n0))
-| DSort u -> Accept (c_tag_dag id (mk_csort u))
-| DConst (n0, us) -> Accept (c_tag_dag id (mk_cconst n0 us))
-| DApp (f, a) ->
-  bind (c_arena_ref tbl f) (fun fe ->
-    bind (c_arena_ref tbl a) (fun ae -> Accept (c_tag_dag id (mk_capp fe ae))))
-| DLam (n0, bi, d, b) ->
-  bind (c_arena_ref tbl d) (fun de ->
-    bind (c_arena_ref tbl b) (fun be -> Accept
-      (c_tag_dag id (mk_clam n0 bi de be))))
-| DPi (n0, bi, d, b) ->
-  bind (c_arena_ref tbl d) (fun de ->
-    bind (c_arena_ref tbl b) (fun be -> Accept
-      (c_tag_dag id (mk_cpi n0 bi de be))))
-| DLet (n0, t0, v, b, nd) ->
-  bind (c_arena_ref tbl t0) (fun te ->
-    bind (c_arena_ref tbl v) (fun ve ->
-      bind (c_arena_ref tbl b) (fun be -> Accept
-        (c_tag_dag id (mk_clet n0 te ve be nd)))))
-| DLit l -> Accept (c_tag_dag id (mk_clit nat_ready str_ready l))
-| DProj (n0, i, a) ->
-  bind (c_arena_ref tbl a) (fun ae -> Accept
-    (c_tag_dag id (mk_cproj n0 i ae)))
-| DMData a ->
-  bind (c_arena_ref tbl a) (fun ae -> Accept (c_tag_dag id (mk_cmdata ae)))
-
-(** val c_arena_build :
-    bool -> bool -> c_arena_table -> (positive, dag_node) prod list ->
-    c_arena_table result **)
-
-let rec c_arena_build nat_ready str_ready tbl = function
-| Nil -> Accept tbl
-| Cons (p, rest) ->
-  let Pair (id, node) = p in
-  bind (c_arena_compile_node nat_ready str_ready tbl id node) (fun ce ->
-    c_arena_build nat_ready str_ready (PositiveMap.add id ce tbl) rest)
-
 type c_binding = { cb_type : cexpr; cb_value : cexpr option }
 
 type c_context = { cc_id : positive; cc_bound : c_binding list;
@@ -19670,15 +20682,15 @@ let c_is_non_let_local g = function
 | _ -> False
 
 type c_equiv_manager = { cem_next : positive;
-                         cem_nodes : ((positive, cexpr) prod, positive) prod
-                                     list CacheMap.t;
-                         cem_parent : positive PositiveMap.t }
+                         cem_nodes : positive PositiveMap.t PositiveMap.t;
+                         cem_parent : positive PositiveMap.t;
+                         cem_rank : positive PositiveMap.t }
 
 (** val cem_empty : c_equiv_manager **)
 
 let cem_empty =
-  { cem_next = XH; cem_nodes = CacheMap.empty; cem_parent =
-    PositiveMap.empty }
+  { cem_next = XH; cem_nodes = PositiveMap.empty; cem_parent =
+    PositiveMap.empty; cem_rank = PositiveMap.empty }
 
 (** val cem_find_root_fuel :
     nat -> positive PositiveMap.t -> positive -> positive **)
@@ -19703,178 +20715,507 @@ let cem_find_root em id =
     O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
     em.cem_parent id
 
-(** val cem_bucket_lookup :
-    positive -> cexpr -> ((positive, cexpr) prod, positive) prod list ->
-    positive option **)
-
-let rec cem_bucket_lookup cid e = function
-| Nil -> None
-| Cons (p, rest) ->
-  let Pair (p0, nid) = p in
-  let Pair (cid', e') = p0 in
-  (match match Coq_Pos.eqb cid cid' with
-         | True ->
-           fst
-             (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-               e e')
-         | False -> False with
-   | True -> Some nid
-   | False -> cem_bucket_lookup cid e rest)
-
 (** val cem_is_equiv_ro :
-    c_equiv_manager -> positive -> positive -> positive -> cexpr -> cexpr ->
-    bool **)
+    c_equiv_manager -> positive -> positive -> positive -> bool **)
 
-let cem_is_equiv_ro em h1 h2 cid t0 s =
-  match cache_find1 h1 em.cem_nodes with
-  | Some b1 ->
-    (match cache_find1 h2 em.cem_nodes with
-     | Some b2 ->
-       (match cem_bucket_lookup cid t0 b1 with
-        | Some id1 ->
-          (match cem_bucket_lookup cid s b2 with
-           | Some id2 ->
-             Coq_Pos.eqb (cem_find_root em id1) (cem_find_root em id2)
-           | None -> False)
+let cem_is_equiv_ro em cid eid1 eid2 =
+  match PositiveMap.find cid em.cem_nodes with
+  | Some inner ->
+    (match PositiveMap.find eid1 inner with
+     | Some id1 ->
+       (match PositiveMap.find eid2 inner with
+        | Some id2 ->
+          Coq_Pos.eqb (cem_find_root em id1) (cem_find_root em id2)
         | None -> False)
      | None -> False)
   | None -> False
 
 (** val cem_intern :
-    c_equiv_manager -> positive -> positive -> cexpr -> (positive,
-    c_equiv_manager) prod **)
+    c_equiv_manager -> positive -> positive -> (positive, c_equiv_manager)
+    prod **)
 
-let cem_intern em h cid e =
-  let bucket = match cache_find1 h em.cem_nodes with
-               | Some b -> b
-               | None -> Nil
-  in
-  (match cem_bucket_lookup cid e bucket with
-   | Some id -> Pair (id, em)
-   | None ->
-     let id = em.cem_next in
-     let bucket' = Cons ((Pair ((Pair (cid, e)), id)),
-       (firstn (S (S (S O))) bucket))
-     in
-     Pair (id, { cem_next = (Coq_Pos.succ id); cem_nodes =
-     (PositiveMap.add h bucket' em.cem_nodes); cem_parent = em.cem_parent }))
+let cem_intern em cid eid =
+  match pmap2_find cid eid em.cem_nodes with
+  | Some id -> Pair (id, em)
+  | None ->
+    let id = em.cem_next in
+    Pair (id, { cem_next = (Coq_Pos.succ id); cem_nodes =
+    (pmap2_add cid eid id em.cem_nodes); cem_parent = em.cem_parent;
+    cem_rank = em.cem_rank })
+
+(** val cem_rank_of : positive PositiveMap.t -> positive -> positive **)
+
+let cem_rank_of ranks r =
+  match PositiveMap.find r ranks with
+  | Some k -> k
+  | None -> XH
+
+(** val cem_compress :
+    positive -> positive -> positive PositiveMap.t -> positive PositiveMap.t **)
+
+let cem_compress id root parents =
+  match Coq_Pos.eqb id root with
+  | True -> parents
+  | False -> PositiveMap.add id root parents
 
 (** val cem_add_equiv :
-    c_equiv_manager -> positive -> positive -> positive -> cexpr -> cexpr ->
-    c_equiv_manager **)
+    c_equiv_manager -> positive -> positive -> positive -> c_equiv_manager **)
 
-let cem_add_equiv em h1 h2 cid t0 s =
-  let Pair (id1, em1) = cem_intern em h1 cid t0 in
-  let Pair (id2, em2) = cem_intern em1 h2 cid s in
+let cem_add_equiv em cid eid1 eid2 =
+  let Pair (id1, em1) = cem_intern em cid eid1 in
+  let Pair (id2, em2) = cem_intern em1 cid eid2 in
   let r1 = cem_find_root em2 id1 in
   let r2 = cem_find_root em2 id2 in
   (match Coq_Pos.eqb r1 r2 with
-   | True -> em2
-   | False ->
+   | True ->
      { cem_next = em2.cem_next; cem_nodes = em2.cem_nodes; cem_parent =
-       (PositiveMap.add r1 r2 em2.cem_parent) })
+       (cem_compress id2 r1 (cem_compress id1 r1 em2.cem_parent)); cem_rank =
+       em2.cem_rank }
+   | False ->
+     let k1 = cem_rank_of em2.cem_rank r1 in
+     let k2 = cem_rank_of em2.cem_rank r2 in
+     (match Coq_Pos.compare k1 k2 with
+      | Eq ->
+        { cem_next = em2.cem_next; cem_nodes = em2.cem_nodes; cem_parent =
+          (cem_compress id2 r2
+            (cem_compress id1 r2 (PositiveMap.add r1 r2 em2.cem_parent)));
+          cem_rank = (PositiveMap.add r2 (Coq_Pos.succ k2) em2.cem_rank) }
+      | Lt ->
+        { cem_next = em2.cem_next; cem_nodes = em2.cem_nodes; cem_parent =
+          (cem_compress id2 r2
+            (cem_compress id1 r2 (PositiveMap.add r1 r2 em2.cem_parent)));
+          cem_rank = em2.cem_rank }
+      | Gt ->
+        { cem_next = em2.cem_next; cem_nodes = em2.cem_nodes; cem_parent =
+          (cem_compress id2 r1
+            (cem_compress id1 r1 (PositiveMap.add r2 r1 em2.cem_parent)));
+          cem_rank = em2.cem_rank }))
 
 type compiled_decl = { cd_decl : declaration; cd_type : cexpr;
-                       cd_value : cexpr option;
-                       cd_rules : ((name, nat) prod, cexpr) prod list }
+                       cd_rules : ((name, nat) prod, cexpr) prod list;
+                       cd_major_induct : name option;
+                       cd_elim_arg : (nat, nat) prod option;
+                       cd_is_non_prop_type : bool }
 
-type checker_state = { cs_whnf_cache : ((positive, cexpr) prod, cexpr) prod
-                                       list CacheMap.t;
-                       cs_infer_cache : (((bool, positive) prod, cexpr) prod,
-                                        cexpr) prod list CacheMap.t;
-                       cs_defeq_cache : (((positive, cexpr) prod, cexpr)
-                                        prod, bool) prod list CacheMap.t;
-                       cs_fail_cache : ((positive, cexpr) prod, cexpr) prod
-                                       list CacheMap.t;
+type hc_store = { hc_app_tbl : (positive, cexpr) prod PositiveMap.t
+                               PositiveMap.t;
+                  hc_lam_tbl : positive PositiveMap.t PositiveMap.t;
+                  hc_pi_tbl : positive PositiveMap.t PositiveMap.t;
+                  hc_let_tbl : positive PositiveMap.t PositiveMap.t
+                               PositiveMap.t;
+                  hc_bvar_tbl : (positive, cexpr) prod PositiveMap.t;
+                  hc_other_tbl : (cexpr, positive) prod list CacheMap.t;
+                  hc_next_id : positive }
+
+(** val empty_hc_store : hc_store **)
+
+let empty_hc_store =
+  { hc_app_tbl = PositiveMap.empty; hc_lam_tbl = PositiveMap.empty;
+    hc_pi_tbl = PositiveMap.empty; hc_let_tbl = PositiveMap.empty;
+    hc_bvar_tbl = PositiveMap.empty; hc_other_tbl = CacheMap.empty;
+    hc_next_id = XH }
+
+(** val c_other_hash : cexpr -> positive **)
+
+let c_other_hash = function
+| CBVar (_, i) -> pos_of_nat_fast i
+| CFVar (_, n0) -> XI (hash_name n0)
+| CMVar (_, n0) -> XO (hash_name n0)
+| CSort (_, u) -> XI (XO (hash_level u))
+| CConst (_, n0, _) -> XO (XO (hash_name n0))
+| CProj (_, n0, _, _) -> XI (XI (XO (hash_name n0)))
+| CMData (_, a) ->
+  (match ce_dag a with
+   | Some id -> XO (XI (XO id))
+   | None -> XI (XI XH))
+| CLit (_, l) ->
+  (match l with
+   | LitNat n0 -> XI (XI (pos_of_N_fast n0))
+   | LitString s -> XO (XI (hash_string s)))
+| _ -> XH
+
+(** val c_shallow_eqb : cexpr -> cexpr -> bool **)
+
+let c_shallow_eqb t0 s =
+  match t0 with
+  | CBVar (_, i) -> (match s with
+                     | CBVar (_, j) -> Nat.eqb i j
+                     | _ -> False)
+  | CFVar (_, n0) -> (match s with
+                      | CFVar (_, m) -> name_eqb n0 m
+                      | _ -> False)
+  | CMVar (_, n0) -> (match s with
+                      | CMVar (_, m) -> name_eqb n0 m
+                      | _ -> False)
+  | CSort (_, u) -> (match s with
+                     | CSort (_, v) -> level_eqb u v
+                     | _ -> False)
+  | CConst (_, n0, us) ->
+    (match s with
+     | CConst (_, m, vs) ->
+       (match name_eqb n0 m with
+        | True -> list_eqb level_eqb us vs
+        | False -> False)
+     | _ -> False)
+  | CProj (_, n0, i, a) ->
+    (match s with
+     | CProj (_, m, j, b) ->
+       (match match name_eqb n0 m with
+              | True -> Nat.eqb i j
+              | False -> False with
+        | True -> c_dag_same a b
+        | False -> False)
+     | _ -> False)
+  | CMData (_, a) ->
+    (match s with
+     | CMData (_, b) -> c_dag_same a b
+     | _ -> False)
+  | CLit (_, a) -> (match s with
+                    | CLit (_, b) -> literal_eqb a b
+                    | _ -> False)
+  | _ -> False
+
+(** val hc_find_other :
+    cexpr -> (cexpr, positive) prod list -> positive option **)
+
+let rec hc_find_other e = function
+| Nil -> None
+| Cons (p, rest) ->
+  let Pair (e', id) = p in
+  (match c_shallow_eqb e e' with
+   | True -> Some id
+   | False -> hc_find_other e rest)
+
+(** val hc_intern_bvar :
+    nat -> hc_store -> ((cexpr, positive) prod, hc_store) prod **)
+
+let hc_intern_bvar i hc =
+  let k = Coq_Pos.of_succ_nat i in
+  (match PositiveMap.find k hc.hc_bvar_tbl with
+   | Some p -> let Pair (id, e_canon) = p in Pair ((Pair (e_canon, id)), hc)
+   | None ->
+     let id = hc.hc_next_id in
+     let e' = c_tag_dag id (mk_cbvar i) in
+     Pair ((Pair (e', id)), { hc_app_tbl = hc.hc_app_tbl; hc_lam_tbl =
+     hc.hc_lam_tbl; hc_pi_tbl = hc.hc_pi_tbl; hc_let_tbl = hc.hc_let_tbl;
+     hc_bvar_tbl = (PositiveMap.add k (Pair (id, e')) hc.hc_bvar_tbl);
+     hc_other_tbl = hc.hc_other_tbl; hc_next_id = (Coq_Pos.succ id) }))
+
+(** val hc_intern_other :
+    cexpr -> hc_store -> ((cexpr, positive) prod, hc_store) prod **)
+
+let hc_intern_other e hc =
+  match e with
+  | CBVar (_, i) -> hc_intern_bvar i hc
+  | _ ->
+    let h = c_other_hash e in
+    let bucket =
+      match cache_find1 h hc.hc_other_tbl with
+      | Some b -> b
+      | None -> Nil
+    in
+    (match hc_find_other e bucket with
+     | Some id -> Pair ((Pair ((c_tag_dag id e), id)), hc)
+     | None ->
+       let id = hc.hc_next_id in
+       let e' = c_tag_dag id e in
+       Pair ((Pair (e', id)), { hc_app_tbl = hc.hc_app_tbl; hc_lam_tbl =
+       hc.hc_lam_tbl; hc_pi_tbl = hc.hc_pi_tbl; hc_let_tbl = hc.hc_let_tbl;
+       hc_bvar_tbl = hc.hc_bvar_tbl; hc_other_tbl =
+       (PositiveMap.add h (Cons ((Pair (e', id)), bucket)) hc.hc_other_tbl);
+       hc_next_id = (Coq_Pos.succ id) }))
+
+(** val hc_mk_app_ids :
+    cexpr -> cexpr -> positive -> positive -> hc_store -> ((cexpr, positive)
+    prod, hc_store) prod **)
+
+let hc_mk_app_ids f a idf ida hc =
+  match pmap2_find idf ida hc.hc_app_tbl with
+  | Some p -> let Pair (id, e_canon) = p in Pair ((Pair (e_canon, id)), hc)
+  | None ->
+    let id = hc.hc_next_id in
+    let e' = c_tag_dag id (mk_capp f a) in
+    Pair ((Pair (e', id)), { hc_app_tbl =
+    (pmap2_add idf ida (Pair (id, e')) hc.hc_app_tbl); hc_lam_tbl =
+    hc.hc_lam_tbl; hc_pi_tbl = hc.hc_pi_tbl; hc_let_tbl = hc.hc_let_tbl;
+    hc_bvar_tbl = hc.hc_bvar_tbl; hc_other_tbl = hc.hc_other_tbl;
+    hc_next_id = (Coq_Pos.succ id) })
+
+(** val hc_mk_lam_ids :
+    name -> binder_info -> cexpr -> cexpr -> positive -> positive -> hc_store
+    -> ((cexpr, positive) prod, hc_store) prod **)
+
+let hc_mk_lam_ids n0 bi d b idd idb hc =
+  let e = mk_clam n0 bi d b in
+  (match pmap2_find idd idb hc.hc_lam_tbl with
+   | Some id -> Pair ((Pair ((c_tag_dag id e), id)), hc)
+   | None ->
+     let id = hc.hc_next_id in
+     Pair ((Pair ((c_tag_dag id e), id)), { hc_app_tbl = hc.hc_app_tbl;
+     hc_lam_tbl = (pmap2_add idd idb id hc.hc_lam_tbl); hc_pi_tbl =
+     hc.hc_pi_tbl; hc_let_tbl = hc.hc_let_tbl; hc_bvar_tbl = hc.hc_bvar_tbl;
+     hc_other_tbl = hc.hc_other_tbl; hc_next_id = (Coq_Pos.succ id) }))
+
+(** val hc_mk_pi_ids :
+    name -> binder_info -> cexpr -> cexpr -> positive -> positive -> hc_store
+    -> ((cexpr, positive) prod, hc_store) prod **)
+
+let hc_mk_pi_ids n0 bi d b idd idb hc =
+  let e = mk_cpi n0 bi d b in
+  (match pmap2_find idd idb hc.hc_pi_tbl with
+   | Some id -> Pair ((Pair ((c_tag_dag id e), id)), hc)
+   | None ->
+     let id = hc.hc_next_id in
+     Pair ((Pair ((c_tag_dag id e), id)), { hc_app_tbl = hc.hc_app_tbl;
+     hc_lam_tbl = hc.hc_lam_tbl; hc_pi_tbl =
+     (pmap2_add idd idb id hc.hc_pi_tbl); hc_let_tbl = hc.hc_let_tbl;
+     hc_bvar_tbl = hc.hc_bvar_tbl; hc_other_tbl = hc.hc_other_tbl;
+     hc_next_id = (Coq_Pos.succ id) }))
+
+(** val hc_mk_let_ids :
+    name -> cexpr -> cexpr -> cexpr -> bool -> positive -> positive ->
+    positive -> hc_store -> ((cexpr, positive) prod, hc_store) prod **)
+
+let hc_mk_let_ids n0 t0 v b nd idt idv idb hc =
+  let e = mk_clet n0 t0 v b nd in
+  (match pmap3_find idt idv idb hc.hc_let_tbl with
+   | Some id -> Pair ((Pair ((c_tag_dag id e), id)), hc)
+   | None ->
+     let id = hc.hc_next_id in
+     Pair ((Pair ((c_tag_dag id e), id)), { hc_app_tbl = hc.hc_app_tbl;
+     hc_lam_tbl = hc.hc_lam_tbl; hc_pi_tbl = hc.hc_pi_tbl; hc_let_tbl =
+     (pmap3_add idt idv idb id hc.hc_let_tbl); hc_bvar_tbl = hc.hc_bvar_tbl;
+     hc_other_tbl = hc.hc_other_tbl; hc_next_id = (Coq_Pos.succ id) }))
+
+(** val hc_intern :
+    cexpr -> hc_store -> ((cexpr, positive) prod, hc_store) prod **)
+
+let rec hc_intern e hc =
+  match ce_dag e with
+  | Some id -> Pair ((Pair (e, id)), hc)
+  | None ->
+    (match e with
+     | CBVar (_, i) -> hc_intern_bvar i hc
+     | CApp (_, f, a) ->
+       let Pair (p, hc1) = hc_intern f hc in
+       let Pair (f', idf) = p in
+       let Pair (p0, hc2) = hc_intern a hc1 in
+       let Pair (a', ida) = p0 in hc_mk_app_ids f' a' idf ida hc2
+     | CLam (_, n0, bi, d, b) ->
+       let Pair (p, hc1) = hc_intern d hc in
+       let Pair (d', idd) = p in
+       let Pair (p0, hc2) = hc_intern b hc1 in
+       let Pair (b', idb) = p0 in hc_mk_lam_ids n0 bi d' b' idd idb hc2
+     | CPi (_, n0, bi, d, b) ->
+       let Pair (p, hc1) = hc_intern d hc in
+       let Pair (d', idd) = p in
+       let Pair (p0, hc2) = hc_intern b hc1 in
+       let Pair (b', idb) = p0 in hc_mk_pi_ids n0 bi d' b' idd idb hc2
+     | CLet (_, n0, t0, v, b, nd) ->
+       let Pair (p, hc1) = hc_intern t0 hc in
+       let Pair (t', idt) = p in
+       let Pair (p0, hc2) = hc_intern v hc1 in
+       let Pair (v', idv) = p0 in
+       let Pair (p1, hc3) = hc_intern b hc2 in
+       let Pair (b', idb) = p1 in hc_mk_let_ids n0 t' v' b' nd idt idv idb hc3
+     | CProj (_, n0, i, a) ->
+       let Pair (p, hc1) = hc_intern a hc in
+       let Pair (a', _) = p in hc_intern_other (mk_cproj n0 i a') hc1
+     | CMData (_, a) ->
+       let Pair (p, hc1) = hc_intern a hc in
+       let Pair (a', _) = p in hc_intern_other (mk_cmdata a') hc1
+     | _ -> hc_intern_other e hc)
+
+(** val hc_intern_ce : cexpr -> hc_store -> (cexpr, hc_store) prod **)
+
+let hc_intern_ce e hc =
+  let Pair (p, hc') = hc_intern e hc in let Pair (e', _) = p in Pair (e', hc')
+
+(** val hc_app : cexpr -> cexpr -> hc_store -> (cexpr, hc_store) prod **)
+
+let hc_app f a hc =
+  let Pair (p, hc1) = hc_intern f hc in
+  let Pair (f', idf) = p in
+  let Pair (p0, hc2) = hc_intern a hc1 in
+  let Pair (a', ida) = p0 in
+  let Pair (p1, hc3) = hc_mk_app_ids f' a' idf ida hc2 in
+  let Pair (e', _) = p1 in Pair (e', hc3)
+
+(** val hc_lam :
+    name -> binder_info -> cexpr -> cexpr -> hc_store -> (cexpr, hc_store)
+    prod **)
+
+let hc_lam n0 bi d b hc =
+  let Pair (p, hc1) = hc_intern d hc in
+  let Pair (d', idd) = p in
+  let Pair (p0, hc2) = hc_intern b hc1 in
+  let Pair (b', idb) = p0 in
+  let Pair (p1, hc3) = hc_mk_lam_ids n0 bi d' b' idd idb hc2 in
+  let Pair (e', _) = p1 in Pair (e', hc3)
+
+(** val hc_pi :
+    name -> binder_info -> cexpr -> cexpr -> hc_store -> (cexpr, hc_store)
+    prod **)
+
+let hc_pi n0 bi d b hc =
+  let Pair (p, hc1) = hc_intern d hc in
+  let Pair (d', idd) = p in
+  let Pair (p0, hc2) = hc_intern b hc1 in
+  let Pair (b', idb) = p0 in
+  let Pair (p1, hc3) = hc_mk_pi_ids n0 bi d' b' idd idb hc2 in
+  let Pair (e', _) = p1 in Pair (e', hc3)
+
+(** val hc_let :
+    name -> cexpr -> cexpr -> cexpr -> bool -> hc_store -> (cexpr, hc_store)
+    prod **)
+
+let hc_let n0 t0 v b nd hc =
+  let Pair (p, hc1) = hc_intern t0 hc in
+  let Pair (t', idt) = p in
+  let Pair (p0, hc2) = hc_intern v hc1 in
+  let Pair (v', idv) = p0 in
+  let Pair (p1, hc3) = hc_intern b hc2 in
+  let Pair (b', idb) = p1 in
+  let Pair (p2, hc4) = hc_mk_let_ids n0 t' v' b' nd idt idv idb hc3 in
+  let Pair (e', _) = p2 in Pair (e', hc4)
+
+(** val hc_proj :
+    name -> nat -> cexpr -> hc_store -> (cexpr, hc_store) prod **)
+
+let hc_proj n0 i a hc =
+  let Pair (p, hc1) = hc_intern a hc in
+  let Pair (a', _) = p in
+  let Pair (p0, hc2) = hc_intern_other (mk_cproj n0 i a') hc1 in
+  let Pair (e', _) = p0 in Pair (e', hc2)
+
+(** val hc_mdata : cexpr -> hc_store -> (cexpr, hc_store) prod **)
+
+let hc_mdata a hc =
+  let Pair (p, hc1) = hc_intern a hc in
+  let Pair (a', _) = p in
+  let Pair (p0, hc2) = hc_intern_other (mk_cmdata a') hc1 in
+  let Pair (e', _) = p0 in Pair (e', hc2)
+
+(** val hc_leaf : cexpr -> hc_store -> (cexpr, hc_store) prod **)
+
+let hc_leaf e hc =
+  let Pair (p, hc1) = hc_intern_other e hc in
+  let Pair (e', _) = p in Pair (e', hc1)
+
+(** val hc_of_expr :
+    bool -> bool -> expr -> hc_store -> (cexpr, hc_store) prod **)
+
+let rec hc_of_expr nat_r str_r e hc =
+  match e with
+  | EBVar i ->
+    let Pair (p, hc') = hc_intern_bvar i hc in
+    let Pair (r, _) = p in Pair (r, hc')
+  | EFVar n0 -> hc_leaf (mk_cfvar n0) hc
+  | EMVar n0 -> hc_leaf (mk_cmvar n0) hc
+  | ESort u -> hc_leaf (mk_csort u) hc
+  | EConst (n0, us) -> hc_leaf (mk_cconst n0 us) hc
+  | EApp (f, a) ->
+    let Pair (f', hc1) = hc_of_expr nat_r str_r f hc in
+    let Pair (a', hc2) = hc_of_expr nat_r str_r a hc1 in hc_app f' a' hc2
+  | ELam (n0, bi, d, b) ->
+    let Pair (d', hc1) = hc_of_expr nat_r str_r d hc in
+    let Pair (b', hc2) = hc_of_expr nat_r str_r b hc1 in
+    hc_lam n0 bi d' b' hc2
+  | EPi (n0, bi, d, b) ->
+    let Pair (d', hc1) = hc_of_expr nat_r str_r d hc in
+    let Pair (b', hc2) = hc_of_expr nat_r str_r b hc1 in hc_pi n0 bi d' b' hc2
+  | ELet (n0, t0, v, b, nd) ->
+    let Pair (t', hc1) = hc_of_expr nat_r str_r t0 hc in
+    let Pair (v', hc2) = hc_of_expr nat_r str_r v hc1 in
+    let Pair (b', hc3) = hc_of_expr nat_r str_r b hc2 in
+    hc_let n0 t' v' b' nd hc3
+  | ELit l -> hc_leaf (mk_clit nat_r str_r l) hc
+  | EProj (n0, i, a) ->
+    let Pair (a', hc1) = hc_of_expr nat_r str_r a hc in hc_proj n0 i a' hc1
+  | EMData a ->
+    let Pair (a', hc1) = hc_of_expr nat_r str_r a hc in hc_mdata a' hc1
+
+(** val c_arena_compile_node_hc :
+    bool -> bool -> c_arena_table -> dag_node -> hc_store -> (cexpr,
+    hc_store) prod result **)
+
+let c_arena_compile_node_hc nat_ready str_ready tbl node hc =
+  match node with
+  | DBVar i -> Accept (hc_leaf (mk_cbvar i) hc)
+  | DFVar n0 -> Accept (hc_leaf (mk_cfvar n0) hc)
+  | DMVar n0 -> Accept (hc_leaf (mk_cmvar n0) hc)
+  | DSort u -> Accept (hc_leaf (mk_csort u) hc)
+  | DConst (n0, us) -> Accept (hc_leaf (mk_cconst n0 us) hc)
+  | DApp (f, a) ->
+    bind (c_arena_ref tbl f) (fun fe ->
+      bind (c_arena_ref tbl a) (fun ae -> Accept (hc_app fe ae hc)))
+  | DLam (n0, bi, d, b) ->
+    bind (c_arena_ref tbl d) (fun de ->
+      bind (c_arena_ref tbl b) (fun be -> Accept (hc_lam n0 bi de be hc)))
+  | DPi (n0, bi, d, b) ->
+    bind (c_arena_ref tbl d) (fun de ->
+      bind (c_arena_ref tbl b) (fun be -> Accept (hc_pi n0 bi de be hc)))
+  | DLet (n0, t0, v, b, nd) ->
+    bind (c_arena_ref tbl t0) (fun te ->
+      bind (c_arena_ref tbl v) (fun ve ->
+        bind (c_arena_ref tbl b) (fun be -> Accept (hc_let n0 te ve be nd hc))))
+  | DLit l -> Accept (hc_leaf (mk_clit nat_ready str_ready l) hc)
+  | DProj (n0, i, a) ->
+    bind (c_arena_ref tbl a) (fun ae -> Accept (hc_proj n0 i ae hc))
+  | DMData a -> bind (c_arena_ref tbl a) (fun ae -> Accept (hc_mdata ae hc))
+
+(** val c_arena_build_hc :
+    bool -> bool -> c_arena_table -> (positive, dag_node) prod list ->
+    hc_store -> (c_arena_table, hc_store) prod result **)
+
+let rec c_arena_build_hc nat_ready str_ready tbl rows hc =
+  match rows with
+  | Nil -> Accept (Pair (tbl, hc))
+  | Cons (p, rest) ->
+    let Pair (id, node) = p in
+    bind (c_arena_compile_node_hc nat_ready str_ready tbl node hc)
+      (fun res ->
+      let Pair (ce, hc') = res in
+      c_arena_build_hc nat_ready str_ready (PositiveMap.add id ce tbl) rest
+        hc')
+
+type checker_state = { cs_whnf_cache : cexpr PositiveMap.t PositiveMap.t;
+                       cs_infer_chk_cache : cexpr PositiveMap.t PositiveMap.t;
+                       cs_infer_nochk_cache : cexpr PositiveMap.t
+                                              PositiveMap.t;
+                       cs_defeq_cache : bool PositiveMap.t PositiveMap.t
+                                        PositiveMap.t;
+                       cs_fail_cache : unit0 PositiveMap.t PositiveMap.t
+                                       PositiveMap.t;
                        cs_equiv : c_equiv_manager;
                        cs_decl_cache : (name, compiled_decl) prod list
                                        CacheMap.t;
-                       cs_ctx_trie : ((cexpr, cexpr option) prod, positive)
-                                     prod list PositiveMap.t;
-                       cs_next_ctx : positive }
+                       cs_val_cache : (name, cexpr) prod list CacheMap.t;
+                       cs_lsubst_cache : ((name list, level list) prod,
+                                         cexpr) prod list PositiveMap.t;
+                       cs_ctx_trie : ((positive, positive option) prod,
+                                     positive) prod list PositiveMap.t;
+                       cs_next_ctx : positive; cs_hc : hc_store }
 
-(** val empty_checker_state : checker_state **)
+(** val initial_checker_state : hc_store -> checker_state **)
 
-let empty_checker_state =
-  { cs_whnf_cache = CacheMap.empty; cs_infer_cache = CacheMap.empty;
-    cs_defeq_cache = CacheMap.empty; cs_fail_cache = CacheMap.empty;
-    cs_equiv = cem_empty; cs_decl_cache = CacheMap.empty; cs_ctx_trie =
-    PositiveMap.empty; cs_next_ctx = (XO XH) }
+let initial_checker_state hc =
+  { cs_whnf_cache = PositiveMap.empty; cs_infer_chk_cache =
+    PositiveMap.empty; cs_infer_nochk_cache = PositiveMap.empty;
+    cs_defeq_cache = PositiveMap.empty; cs_fail_cache = PositiveMap.empty;
+    cs_equiv = cem_empty; cs_decl_cache = CacheMap.empty; cs_val_cache =
+    CacheMap.empty; cs_lsubst_cache = PositiveMap.empty; cs_ctx_trie =
+    PositiveMap.empty; cs_next_ctx = (XO XH); cs_hc = hc }
 
-(** val cache_bucket_cap : nat **)
+(** val st_set_hc : hc_store -> checker_state -> checker_state **)
 
-let cache_bucket_cap =
-  S (S (S (S O)))
-
-(** val c_push_capped : 'a1 -> 'a1 list -> 'a1 list **)
-
-let c_push_capped x xs =
-  Cons (x, (firstn (pred cache_bucket_cap) xs))
-
-(** val c_should_cache_whnf : c_context -> cexpr -> bool **)
-
-let c_should_cache_whnf g = function
-| CFVar (_, n0) ->
-  (match c_find_free n0 g.cc_free with
-   | Some b -> (match b.cb_value with
-                | Some _ -> True
-                | None -> False)
-   | None -> False)
-| CConst (_, _, _) -> True
-| CApp (_, _, _) -> True
-| CLet (_, _, _, _, _, _) -> True
-| CProj (_, _, _, _) -> True
-| CMData (_, _) -> True
-| _ -> False
+let st_set_hc hc st =
+  { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+    st.cs_infer_chk_cache; cs_infer_nochk_cache = st.cs_infer_nochk_cache;
+    cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache = st.cs_fail_cache;
+    cs_equiv = st.cs_equiv; cs_decl_cache = st.cs_decl_cache; cs_val_cache =
+    st.cs_val_cache; cs_lsubst_cache = st.cs_lsubst_cache; cs_ctx_trie =
+    st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx; cs_hc = hc }
 
 (** val c_should_cache_infer : cexpr -> bool **)
 
@@ -19895,809 +21236,106 @@ let c_is_trivial_defeq_expr = function
 | CLit (_, _) -> True
 | _ -> False
 
-(** val c_whnf_bucket_find :
-    positive -> cexpr -> ((positive, cexpr) prod, cexpr) prod list -> cexpr
-    option **)
+(** val c_whnf_find :
+    positive -> positive -> checker_state -> cexpr option **)
 
-let rec c_whnf_bucket_find cid e = function
-| Nil -> None
-| Cons (p, rest) ->
-  let Pair (p0, v) = p in
-  let Pair (cid', e') = p0 in
-  (match match Coq_Pos.eqb cid cid' with
-         | True ->
-           fst
-             (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-               e e')
-         | False -> False with
-   | True -> Some v
-   | False -> c_whnf_bucket_find cid e rest)
+let c_whnf_find cid eid st =
+  pmap2_find cid eid st.cs_whnf_cache
 
-(** val c_whnf_find_h :
-    positive -> positive -> cexpr -> checker_state -> cexpr option **)
+(** val c_whnf_put :
+    positive -> positive -> cexpr -> checker_state -> checker_state **)
 
-let c_whnf_find_h h cid e st =
-  match cache_find1 h st.cs_whnf_cache with
-  | Some xs -> c_whnf_bucket_find cid e xs
-  | None -> None
+let c_whnf_put cid eid v st =
+  { cs_whnf_cache = (pmap2_add cid eid v st.cs_whnf_cache);
+    cs_infer_chk_cache = st.cs_infer_chk_cache; cs_infer_nochk_cache =
+    st.cs_infer_nochk_cache; cs_defeq_cache = st.cs_defeq_cache;
+    cs_fail_cache = st.cs_fail_cache; cs_equiv = st.cs_equiv; cs_decl_cache =
+    st.cs_decl_cache; cs_val_cache = st.cs_val_cache; cs_lsubst_cache =
+    st.cs_lsubst_cache; cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx =
+    st.cs_next_ctx; cs_hc = st.cs_hc }
 
-(** val c_whnf_put_h :
-    positive -> positive -> cexpr -> cexpr -> checker_state -> checker_state **)
+(** val c_infer_find :
+    bool -> positive -> positive -> checker_state -> cexpr option **)
 
-let c_whnf_put_h h cid e v st =
-  let xs = match cache_find1 h st.cs_whnf_cache with
-           | Some b -> b
-           | None -> Nil
-  in
-  { cs_whnf_cache =
-  (PositiveMap.add h (c_push_capped (Pair ((Pair (cid, e)), v)) xs)
-    st.cs_whnf_cache);
-  cs_infer_cache = st.cs_infer_cache; cs_defeq_cache = st.cs_defeq_cache;
-  cs_fail_cache = st.cs_fail_cache; cs_equiv = st.cs_equiv; cs_decl_cache =
-  st.cs_decl_cache; cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx =
-  st.cs_next_ctx }
+let c_infer_find checking cid eid st =
+  pmap2_find cid eid
+    (match checking with
+     | True -> st.cs_infer_chk_cache
+     | False -> st.cs_infer_nochk_cache)
 
-(** val c_infer_bucket_find :
-    bool -> positive -> cexpr -> (((bool, positive) prod, cexpr) prod, cexpr)
-    prod list -> cexpr option **)
+(** val c_infer_put :
+    bool -> positive -> positive -> cexpr -> checker_state -> checker_state **)
 
-let rec c_infer_bucket_find flag cid e = function
-| Nil -> None
-| Cons (p, rest) ->
-  let Pair (p0, v) = p in
-  let Pair (p1, e') = p0 in
-  let Pair (f', cid') = p1 in
-  (match match match eqb0 flag f' with
-               | True -> Coq_Pos.eqb cid cid'
-               | False -> False with
-         | True ->
-           fst
-             (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-               O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-               e e')
-         | False -> False with
-   | True -> Some v
-   | False -> c_infer_bucket_find flag cid e rest)
-
-(** val c_infer_find_h :
-    positive -> bool -> positive -> cexpr -> checker_state -> cexpr option **)
-
-let c_infer_find_h h checking cid e st =
-  match cache_find1 h st.cs_infer_cache with
-  | Some xs -> c_infer_bucket_find checking cid e xs
-  | None -> None
-
-(** val c_infer_put_h :
-    positive -> bool -> positive -> cexpr -> cexpr -> checker_state ->
-    checker_state **)
-
-let c_infer_put_h h checking cid e v st =
-  let xs =
-    match cache_find1 h st.cs_infer_cache with
-    | Some b -> b
-    | None -> Nil
-  in
-  { cs_whnf_cache = st.cs_whnf_cache; cs_infer_cache =
-  (PositiveMap.add h
-    (c_push_capped (Pair ((Pair ((Pair (checking, cid)), e)), v)) xs)
-    st.cs_infer_cache);
-  cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache = st.cs_fail_cache;
-  cs_equiv = st.cs_equiv; cs_decl_cache = st.cs_decl_cache; cs_ctx_trie =
-  st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx }
-
-(** val c_defeq_bucket_find :
-    positive -> cexpr -> cexpr -> (((positive, cexpr) prod, cexpr) prod,
-    bool) prod list -> bool option **)
-
-let rec c_defeq_bucket_find cid t0 s = function
-| Nil -> None
-| Cons (p, rest) ->
-  let Pair (p0, v) = p in
-  let Pair (p1, s') = p0 in
-  let Pair (cid', t') = p1 in
-  (match match Coq_Pos.eqb cid cid' with
-         | True ->
-           (match match fst
-                          (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S
-                            O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                            t0 t') with
-                  | True ->
-                    fst
-                      (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S
-                        O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                        s s')
-                  | False -> False with
-            | True -> True
-            | False ->
-              (match fst
-                       (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S
-                         O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                         t0 s') with
-               | True ->
-                 fst
-                   (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S
-                     O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                     s t')
-               | False -> False))
-         | False -> False with
-   | True -> Some v
-   | False -> c_defeq_bucket_find cid t0 s rest)
-
-(** val c_fail_bucket_mem :
-    positive -> cexpr -> cexpr -> ((positive, cexpr) prod, cexpr) prod list
-    -> bool **)
-
-let rec c_fail_bucket_mem cid t0 s = function
-| Nil -> False
-| Cons (p, rest) ->
-  let Pair (p0, s') = p in
-  let Pair (cid', t') = p0 in
-  (match match Coq_Pos.eqb cid cid' with
-         | True ->
-           (match match fst
-                          (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                            (S (S
-                            O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                            t0 t') with
-                  | True ->
-                    fst
-                      (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                        (S
-                        O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                        s s')
-                  | False -> False with
-            | True -> True
-            | False ->
-              (match fst
-                       (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                         (S (S (S (S (S (S
-                         O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                         t0 s') with
-               | True ->
-                 fst
-                   (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                     (S
-                     O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                     s t')
-               | False -> False))
-         | False -> False with
-   | True -> True
-   | False -> c_fail_bucket_mem cid t0 s rest)
-
-(** val c_defeq_hashes :
-    positive -> cexpr -> cexpr -> ((positive, positive) prod, positive) prod **)
-
-let c_defeq_hashes cid t0 s =
-  let ht = ce_hash t0 in
-  let hs = ce_hash s in
-  let h1 = chash_mix cid ht in
-  let h2 = chash_mix cid hs in
-  (match Coq_Pos.leb ht hs with
-   | True -> Pair ((Pair (h1, h2)), (chash_mix cid (chash_mix ht hs)))
-   | False -> Pair ((Pair (h1, h2)), (chash_mix cid (chash_mix hs ht))))
-
-(** val c_defeq_find_h :
-    positive -> positive -> positive -> positive -> cexpr -> cexpr ->
-    checker_state -> bool option **)
-
-let c_defeq_find_h h1 h2 hpair cid t0 s st =
-  match cem_is_equiv_ro st.cs_equiv h1 h2 cid t0 s with
-  | True -> Some True
+let c_infer_put checking cid eid v st =
+  match checking with
+  | True ->
+    { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+      (pmap2_add cid eid v st.cs_infer_chk_cache); cs_infer_nochk_cache =
+      st.cs_infer_nochk_cache; cs_defeq_cache = st.cs_defeq_cache;
+      cs_fail_cache = st.cs_fail_cache; cs_equiv = st.cs_equiv;
+      cs_decl_cache = st.cs_decl_cache; cs_val_cache = st.cs_val_cache;
+      cs_lsubst_cache = st.cs_lsubst_cache; cs_ctx_trie = st.cs_ctx_trie;
+      cs_next_ctx = st.cs_next_ctx; cs_hc = st.cs_hc }
   | False ->
-    (match cache_find1 hpair st.cs_defeq_cache with
-     | Some xs -> c_defeq_bucket_find cid t0 s xs
-     | None -> None)
+    { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+      st.cs_infer_chk_cache; cs_infer_nochk_cache =
+      (pmap2_add cid eid v st.cs_infer_nochk_cache); cs_defeq_cache =
+      st.cs_defeq_cache; cs_fail_cache = st.cs_fail_cache; cs_equiv =
+      st.cs_equiv; cs_decl_cache = st.cs_decl_cache; cs_val_cache =
+      st.cs_val_cache; cs_lsubst_cache = st.cs_lsubst_cache; cs_ctx_trie =
+      st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx; cs_hc = st.cs_hc }
 
-(** val c_defeq_put_h :
-    positive -> positive -> positive -> positive -> cexpr -> cexpr -> bool ->
-    checker_state -> checker_state **)
+(** val c_defeq_order : positive -> positive -> (positive, positive) prod **)
 
-let c_defeq_put_h h1 h2 hpair cid t0 s v st =
-  let xs =
-    match cache_find1 hpair st.cs_defeq_cache with
-    | Some b -> b
-    | None -> Nil
-  in
+let c_defeq_order id1 id2 =
+  match Coq_Pos.leb id1 id2 with
+  | True -> Pair (id1, id2)
+  | False -> Pair (id2, id1)
+
+(** val c_defeq_find :
+    positive -> positive -> positive -> checker_state -> bool option **)
+
+let c_defeq_find cid lo hi st =
+  match cem_is_equiv_ro st.cs_equiv cid lo hi with
+  | True -> Some True
+  | False -> pmap3_find cid lo hi st.cs_defeq_cache
+
+(** val c_defeq_put :
+    positive -> positive -> positive -> bool -> checker_state -> checker_state **)
+
+let c_defeq_put cid lo hi v st =
   let eqv' =
     match v with
-    | True -> cem_add_equiv st.cs_equiv h1 h2 cid t0 s
+    | True -> cem_add_equiv st.cs_equiv cid lo hi
     | False -> st.cs_equiv
   in
-  { cs_whnf_cache = st.cs_whnf_cache; cs_infer_cache = st.cs_infer_cache;
-  cs_defeq_cache =
-  (PositiveMap.add hpair
-    (c_push_capped (Pair ((Pair ((Pair (cid, t0)), s)), v)) xs)
-    st.cs_defeq_cache);
-  cs_fail_cache = st.cs_fail_cache; cs_equiv = eqv'; cs_decl_cache =
-  st.cs_decl_cache; cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx =
-  st.cs_next_ctx }
+  { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+  st.cs_infer_chk_cache; cs_infer_nochk_cache = st.cs_infer_nochk_cache;
+  cs_defeq_cache = (pmap3_add cid lo hi v st.cs_defeq_cache); cs_fail_cache =
+  st.cs_fail_cache; cs_equiv = eqv'; cs_decl_cache = st.cs_decl_cache;
+  cs_val_cache = st.cs_val_cache; cs_lsubst_cache = st.cs_lsubst_cache;
+  cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx; cs_hc =
+  st.cs_hc }
 
-(** val c_fail_mem_h :
-    positive -> positive -> cexpr -> cexpr -> checker_state -> bool **)
+(** val c_fail_mem :
+    positive -> positive -> positive -> checker_state -> bool **)
 
-let c_fail_mem_h hpair cid t0 s st =
-  match cache_find1 hpair st.cs_fail_cache with
-  | Some xs -> c_fail_bucket_mem cid t0 s xs
+let c_fail_mem cid lo hi st =
+  match pmap3_find cid lo hi st.cs_fail_cache with
+  | Some _ -> True
   | None -> False
 
-(** val c_fail_put_h :
-    positive -> positive -> cexpr -> cexpr -> checker_state -> checker_state **)
+(** val c_fail_put :
+    positive -> positive -> positive -> checker_state -> checker_state **)
 
-let c_fail_put_h hpair cid t0 s st =
-  let xs =
-    match cache_find1 hpair st.cs_fail_cache with
-    | Some b -> b
-    | None -> Nil
-  in
-  { cs_whnf_cache = st.cs_whnf_cache; cs_infer_cache = st.cs_infer_cache;
-  cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache =
-  (PositiveMap.add hpair (c_push_capped (Pair ((Pair (cid, t0)), s)) xs)
-    st.cs_fail_cache);
-  cs_equiv = st.cs_equiv; cs_decl_cache = st.cs_decl_cache; cs_ctx_trie =
-  st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx }
+let c_fail_put cid lo hi st =
+  { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+    st.cs_infer_chk_cache; cs_infer_nochk_cache = st.cs_infer_nochk_cache;
+    cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache =
+    (pmap3_add cid lo hi Tt st.cs_fail_cache); cs_equiv = st.cs_equiv;
+    cs_decl_cache = st.cs_decl_cache; cs_val_cache = st.cs_val_cache;
+    cs_lsubst_cache = st.cs_lsubst_cache; cs_ctx_trie = st.cs_ctx_trie;
+    cs_next_ctx = st.cs_next_ctx; cs_hc = st.cs_hc }
 
 (** val c_decl_bucket_find :
     name -> (name, compiled_decl) prod list -> compiled_decl option **)
@@ -20709,6 +21347,32 @@ let rec c_decl_bucket_find n0 = function
   (match name_eqb n0 m with
    | True -> Some cd
    | False -> c_decl_bucket_find n0 rest)
+
+(** val c_val_bucket_find :
+    name -> (name, cexpr) prod list -> cexpr option **)
+
+let rec c_val_bucket_find n0 = function
+| Nil -> None
+| Cons (p, rest) ->
+  let Pair (m, v) = p in
+  (match name_eqb n0 m with
+   | True -> Some v
+   | False -> c_val_bucket_find n0 rest)
+
+(** val c_lsubst_bucket_find :
+    name list -> level list -> ((name list, level list) prod, cexpr) prod
+    list -> cexpr option **)
+
+let rec c_lsubst_bucket_find ps us = function
+| Nil -> None
+| Cons (p, rest) ->
+  let Pair (p0, r) = p in
+  let Pair (ps', us') = p0 in
+  (match match list_eqb level_eqb us us' with
+         | True -> list_eqb name_eqb ps ps'
+         | False -> False with
+   | True -> Some r
+   | False -> c_lsubst_bucket_find ps us rest)
 
 (** val c_find_compiled_rule :
     name -> ((name, nat) prod, cexpr) prod list -> (nat, cexpr) prod option **)
@@ -20734,6 +21398,66 @@ let c_ret x st =
 let c_pure r st =
   Pair (r, st)
 
+(** val c_hc_op : (hc_store -> ('a1, hc_store) prod) -> 'a1 c_act **)
+
+let c_hc_op f st =
+  let Pair (x, hc') = f st.cs_hc in Pair ((Accept x), (st_set_hc hc' st))
+
+(** val hc_set_next_id : positive -> hc_store -> hc_store **)
+
+let hc_set_next_id nid hc =
+  { hc_app_tbl = hc.hc_app_tbl; hc_lam_tbl = hc.hc_lam_tbl; hc_pi_tbl =
+    hc.hc_pi_tbl; hc_let_tbl = hc.hc_let_tbl; hc_bvar_tbl = hc.hc_bvar_tbl;
+    hc_other_tbl = hc.hc_other_tbl; hc_next_id = nid }
+
+(** val c_id_op : (positive -> ('a1, positive) prod) -> 'a1 c_act **)
+
+let c_id_op f st =
+  let hc = st.cs_hc in
+  let Pair (x, nid') = f hc.hc_next_id in
+  Pair ((Accept x), (st_set_hc (hc_set_next_id nid' hc) st))
+
+(** val c_subst_levels_cached :
+    name list -> level list -> cexpr -> cexpr c_act **)
+
+let c_subst_levels_cached ps us e =
+  match ps with
+  | Nil -> c_ret e
+  | Cons (_, _) ->
+    (match match negb (ce_hlp e) with
+           | True -> True
+           | False -> c_levels_are_params ps us with
+     | True -> c_ret e
+     | False ->
+       (match ce_dag e with
+        | Some eid ->
+          (fun st ->
+            let bucket =
+              match PositiveMap.find eid st.cs_lsubst_cache with
+              | Some b -> b
+              | None -> Nil
+            in
+            (match c_lsubst_bucket_find ps us bucket with
+             | Some r -> Pair ((Accept r), st)
+             | None ->
+               let hc = st.cs_hc in
+               let Pair (r, nid') = cm_subst_levels_id ps us e hc.hc_next_id
+               in
+               let bucket' = Cons ((Pair ((Pair (ps, us)), r)),
+                 (firstn (S (S (S (S (S (S (S O))))))) bucket))
+               in
+               Pair ((Accept r), { cs_whnf_cache = st.cs_whnf_cache;
+               cs_infer_chk_cache = st.cs_infer_chk_cache;
+               cs_infer_nochk_cache = st.cs_infer_nochk_cache;
+               cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache =
+               st.cs_fail_cache; cs_equiv = st.cs_equiv; cs_decl_cache =
+               st.cs_decl_cache; cs_val_cache = st.cs_val_cache;
+               cs_lsubst_cache =
+               (PositiveMap.add eid bucket' st.cs_lsubst_cache);
+               cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx;
+               cs_hc = (hc_set_next_id nid' hc) })))
+        | None -> c_id_op (cm_subst_levels_id ps us e)))
+
 (** val c_bind : 'a1 c_act -> ('a1 -> 'a2 c_act) -> 'a2 c_act **)
 
 let c_bind m f st =
@@ -20743,116 +21467,101 @@ let c_bind m f st =
    | Reject err -> Pair ((Reject err), st')
    | Decline why -> Pair ((Decline why), st'))
 
-(** val c_opt_alpha : nat -> cexpr option -> cexpr option -> bool **)
+(** val c_opt_id_eqb : positive option -> positive option -> bool **)
 
-let c_opt_alpha budget a b =
+let c_opt_id_eqb a b =
   match a with
-  | Some x ->
-    (match b with
-     | Some y -> fst (c_alpha budget x y)
-     | None -> False)
+  | Some x -> (match b with
+               | Some y -> Coq_Pos.eqb x y
+               | None -> False)
   | None -> (match b with
              | Some _ -> False
              | None -> True)
 
 (** val c_ctx_trie_find :
-    cexpr -> cexpr option -> ((cexpr, cexpr option) prod, positive) prod list
-    -> positive option **)
+    positive -> positive option -> ((positive, positive option) prod,
+    positive) prod list -> positive option **)
 
-let rec c_ctx_trie_find ty val0 = function
+let rec c_ctx_trie_find ty_id val_id = function
 | Nil -> None
 | Cons (p, rest) ->
   let Pair (p0, nid) = p in
-  let Pair (ty', val') = p0 in
-  (match match fst
-                 (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-                   (S
-                   O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-                   ty ty') with
-         | True ->
-           c_opt_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-             (S (S (S (S (S (S (S (S (S (S (S
-             O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-             val0 val'
+  let Pair (tid', vid') = p0 in
+  (match match Coq_Pos.eqb ty_id tid' with
+         | True -> c_opt_id_eqb val_id vid'
          | False -> False with
    | True -> Some nid
-   | False -> c_ctx_trie_find ty val0 rest)
+   | False -> c_ctx_trie_find ty_id val_id rest)
 
 (** val c_push_binding :
     c_context -> cexpr -> cexpr option -> c_context c_act **)
 
 let c_push_binding g ty val0 st =
-  let pid = g.cc_id in
-  let edges =
-    match cache_find1 pid st.cs_ctx_trie with
-    | Some xs -> xs
-    | None -> Nil
-  in
-  (match c_ctx_trie_find ty val0 edges with
-   | Some nid ->
-     Pair ((Accept { cc_id = nid; cc_bound = (Cons ({ cb_type = ty;
-       cb_value = val0 }, g.cc_bound)); cc_free = g.cc_free }), st)
-   | None ->
-     let nid = st.cs_next_ctx in
-     let edges' = Cons ((Pair ((Pair (ty, val0)), nid)),
-       (firstn (S (S (S (S (S (S (S O))))))) edges))
+  let Pair (p, hc1) = hc_intern ty st.cs_hc in
+  let Pair (ty', ty_id) = p in
+  (match val0 with
+   | Some v ->
+     let Pair (p0, hc') = hc_intern v hc1 in
+     let Pair (v', vid) = p0 in
+     let p1 = Pair ((Some v'), (Some vid)) in
+     let Pair (val', val_id) = p1 in
+     let st1 = st_set_hc hc' st in
+     let pid = g.cc_id in
+     let edges =
+       match cache_find1 pid st1.cs_ctx_trie with
+       | Some xs -> xs
+       | None -> Nil
      in
-     Pair ((Accept { cc_id = nid; cc_bound = (Cons ({ cb_type = ty;
-     cb_value = val0 }, g.cc_bound)); cc_free = g.cc_free }),
-     { cs_whnf_cache = st.cs_whnf_cache; cs_infer_cache = st.cs_infer_cache;
-     cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache = st.cs_fail_cache;
-     cs_equiv = st.cs_equiv; cs_decl_cache = st.cs_decl_cache; cs_ctx_trie =
-     (PositiveMap.add pid edges' st.cs_ctx_trie); cs_next_ctx =
-     (Coq_Pos.succ nid) }))
+     (match c_ctx_trie_find ty_id val_id edges with
+      | Some nid ->
+        Pair ((Accept { cc_id = nid; cc_bound = (Cons ({ cb_type = ty';
+          cb_value = val' }, g.cc_bound)); cc_free = g.cc_free }), st1)
+      | None ->
+        let nid = st1.cs_next_ctx in
+        let edges' = Cons ((Pair ((Pair (ty_id, val_id)), nid)),
+          (firstn (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
+            O))))))))))))))) edges))
+        in
+        Pair ((Accept { cc_id = nid; cc_bound = (Cons ({ cb_type = ty';
+        cb_value = val' }, g.cc_bound)); cc_free = g.cc_free }),
+        { cs_whnf_cache = st1.cs_whnf_cache; cs_infer_chk_cache =
+        st1.cs_infer_chk_cache; cs_infer_nochk_cache =
+        st1.cs_infer_nochk_cache; cs_defeq_cache = st1.cs_defeq_cache;
+        cs_fail_cache = st1.cs_fail_cache; cs_equiv = st1.cs_equiv;
+        cs_decl_cache = st1.cs_decl_cache; cs_val_cache = st1.cs_val_cache;
+        cs_lsubst_cache = st1.cs_lsubst_cache; cs_ctx_trie =
+        (PositiveMap.add pid edges' st1.cs_ctx_trie); cs_next_ctx =
+        (Coq_Pos.succ nid); cs_hc = st1.cs_hc }))
+   | None ->
+     let p0 = Pair (None, None) in
+     let Pair (val', val_id) = p0 in
+     let st1 = st_set_hc hc1 st in
+     let pid = g.cc_id in
+     let edges =
+       match cache_find1 pid st1.cs_ctx_trie with
+       | Some xs -> xs
+       | None -> Nil
+     in
+     (match c_ctx_trie_find ty_id val_id edges with
+      | Some nid ->
+        Pair ((Accept { cc_id = nid; cc_bound = (Cons ({ cb_type = ty';
+          cb_value = val' }, g.cc_bound)); cc_free = g.cc_free }), st1)
+      | None ->
+        let nid = st1.cs_next_ctx in
+        let edges' = Cons ((Pair ((Pair (ty_id, val_id)), nid)),
+          (firstn (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
+            O))))))))))))))) edges))
+        in
+        Pair ((Accept { cc_id = nid; cc_bound = (Cons ({ cb_type = ty';
+        cb_value = val' }, g.cc_bound)); cc_free = g.cc_free }),
+        { cs_whnf_cache = st1.cs_whnf_cache; cs_infer_chk_cache =
+        st1.cs_infer_chk_cache; cs_infer_nochk_cache =
+        st1.cs_infer_nochk_cache; cs_defeq_cache = st1.cs_defeq_cache;
+        cs_fail_cache = st1.cs_fail_cache; cs_equiv = st1.cs_equiv;
+        cs_decl_cache = st1.cs_decl_cache; cs_val_cache = st1.cs_val_cache;
+        cs_lsubst_cache = st1.cs_lsubst_cache; cs_ctx_trie =
+        (PositiveMap.add pid edges' st1.cs_ctx_trie); cs_next_ctx =
+        (Coq_Pos.succ nid); cs_hc = st1.cs_hc })))
 
 type c_methods = { cm_infer : (c_context -> cexpr -> cexpr c_act);
                    cm_infer_type : (c_context -> cexpr -> cexpr c_act);
@@ -20887,31 +21596,216 @@ let cm_sort_of m g e =
       | CSort (_, u) -> c_ret u
       | _ -> c_pure (Reject ExpectedSort)))
 
-(** val c_compile_decl : bool -> bool -> declaration -> compiled_decl **)
+(** val c_strip_lams : nat -> expr -> (nat, expr) prod **)
 
-let c_compile_decl nat_ready str_ready d =
-  let rules =
+let rec c_strip_lams n0 e = match e with
+| ELam (_, _, _, body) -> c_strip_lams (S n0) body
+| _ -> Pair (n0, e)
+
+(** val c_strip_proj : expr -> expr **)
+
+let rec c_strip_proj e = match e with
+| EProj (_, _, a) -> c_strip_proj a
+| EMData a -> c_strip_proj a
+| _ -> e
+
+(** val c_arg_bvar : declaration_lookup -> nat -> expr -> nat option **)
+
+let rec c_arg_bvar lookup depth e =
+  let e0 = c_strip_proj e in
+  (match e0 with
+   | EBVar k -> Some k
+   | _ ->
+     (match depth with
+      | O -> None
+      | S depth0 ->
+        let Pair (h, args) = split_app e0 in
+        (match h with
+         | EConst (fn, _) ->
+           (match lookup fn with
+            | Some fd ->
+              (match fd.decl_value with
+               | Some fval ->
+                 let Pair (fn_lams, fbody) = c_strip_lams O fval in
+                 (match c_arg_bvar lookup depth0 fbody with
+                  | Some fk ->
+                    (match Nat.ltb fk fn_lams with
+                     | True ->
+                       (match nth_error args (sub (sub fn_lams (S O)) fk) with
+                        | Some a -> c_arg_bvar lookup depth0 a
+                        | None -> None)
+                     | False -> None)
+                  | None -> None)
+               | None -> None)
+            | None -> None)
+         | _ -> None)))
+
+(** val c_direct_elim_arg :
+    declaration_lookup -> environment -> expr -> (nat, nat) prod option **)
+
+let c_direct_elim_arg lookup env =
+  let resolve = fun n0 _ -> lookup n0 in
+  (fun val0 ->
+  let Pair (nlams, body) = c_strip_lams O val0 in
+  let Pair (head, args) = split_app body in
+  (match head with
+   | EConst (hn, _) ->
+     (match lookup hn with
+      | Some hd ->
+        (match hd.decl_kind_of with
+         | DRecursor info ->
+           let major_idx =
+             add
+               (add (add info.rec_num_params info.rec_num_motives)
+                 info.rec_num_minors)
+               info.rec_num_indices
+           in
+           (match core_major_induct major_idx hd.decl_type with
+            | Some owner ->
+              (match Accessor.core_inductive resolve env owner with
+               | Some oinfo ->
+                 (match negb oinfo.ind_is_rec with
+                  | True ->
+                    (match nth_error args major_idx with
+                     | Some arg ->
+                       (match c_arg_bvar lookup (S (S O)) arg with
+                        | Some k ->
+                          (match Nat.ltb k nlams with
+                           | True ->
+                             Some (Pair (nlams, (sub (sub nlams (S O)) k)))
+                           | False -> None)
+                        | None -> None)
+                     | None -> None)
+                  | False -> None)
+               | None -> None)
+            | None -> None)
+         | _ -> None)
+      | None -> None)
+   | _ -> None))
+
+(** val c_elim_arg_go :
+    declaration_lookup -> environment -> nat -> expr -> (nat, nat) prod option **)
+
+let rec c_elim_arg_go lookup env depth val0 =
+  match c_direct_elim_arg lookup env val0 with
+  | Some res -> Some res
+  | None ->
+    (match depth with
+     | O -> None
+     | S depth0 ->
+       let Pair (nlams, body) = c_strip_lams O val0 in
+       let Pair (head, args) = split_app body in
+       (match head with
+        | EConst (hn, _) ->
+          (match lookup hn with
+           | Some hd ->
+             (match hd.decl_value with
+              | Some hval ->
+                (match c_elim_arg_go lookup env depth0 hval with
+                 | Some p ->
+                   let Pair (_, hidx) = p in
+                   (match nth_error args hidx with
+                    | Some arg ->
+                      (match c_arg_bvar lookup (S (S O)) arg with
+                       | Some k ->
+                         (match Nat.ltb k nlams with
+                          | True ->
+                            Some (Pair (nlams, (sub (sub nlams (S O)) k)))
+                          | False -> None)
+                       | None -> None)
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
+           | None -> None)
+        | _ -> None))
+
+(** val c_elim_arg_of :
+    declaration_lookup -> environment -> expr -> (nat, nat) prod option **)
+
+let c_elim_arg_of lookup env val0 =
+  c_elim_arg_go lookup env (S (S (S (S O)))) val0
+
+(** val c_type_is_non_prop_sort : expr -> bool **)
+
+let rec c_type_is_non_prop_sort = function
+| ESort l -> (match l with
+              | LSucc _ -> True
+              | _ -> False)
+| EPi (_, _, _, body) -> c_type_is_non_prop_sort body
+| _ -> False
+
+(** val hc_compile_rules :
+    bool -> bool -> recursor_rule list -> hc_store -> (((name, nat) prod,
+    cexpr) prod list, hc_store) prod **)
+
+let rec hc_compile_rules nat_ready str_ready rs hc =
+  match rs with
+  | Nil -> Pair (Nil, hc)
+  | Cons (r, rest) ->
+    let Pair (rhs_c, hc1) = hc_of_expr nat_ready str_ready r.rule_rhs hc in
+    let Pair (rest_c, hc2) = hc_compile_rules nat_ready str_ready rest hc1 in
+    Pair ((Cons ((Pair ((Pair (r.rule_ctor, r.rule_nfields)), rhs_c)),
+    rest_c)), hc2)
+
+(** val c_compile_decl_hc :
+    declaration_lookup -> environment -> bool -> bool -> declaration ->
+    hc_store -> (compiled_decl, hc_store) prod **)
+
+let c_compile_decl_hc lookup env nat_ready str_ready d hc =
+  let Pair (rules, hc1) =
     match d.decl_kind_of with
-    | DAssumption -> Nil
-    | DDefinition -> Nil
-    | DTheorem -> Nil
-    | DOpaque -> Nil
-    | DUnsupported -> Nil
-    | DInductive _ -> Nil
-    | DConstructor _ -> Nil
-    | DRecursor info ->
-      map (fun r -> Pair ((Pair (r.rule_ctor, r.rule_nfields)),
-        (c_of_expr nat_ready str_ready r.rule_rhs))) info.rec_rules
-    | _ -> Nil
+    | DAssumption -> Pair (Nil, hc)
+    | DDefinition -> Pair (Nil, hc)
+    | DTheorem -> Pair (Nil, hc)
+    | DOpaque -> Pair (Nil, hc)
+    | DUnsupported -> Pair (Nil, hc)
+    | DInductive _ -> Pair (Nil, hc)
+    | DConstructor _ -> Pair (Nil, hc)
+    | DRecursor info -> hc_compile_rules nat_ready str_ready info.rec_rules hc
+    | _ -> Pair (Nil, hc)
   in
-  { cd_decl = d; cd_type = (c_of_expr nat_ready str_ready d.decl_type);
-  cd_value = (option_map (c_of_expr nat_ready str_ready) d.decl_value);
-  cd_rules = rules }
+  let maj =
+    match d.decl_kind_of with
+    | DAssumption -> None
+    | DDefinition -> None
+    | DTheorem -> None
+    | DOpaque -> None
+    | DUnsupported -> None
+    | DInductive _ -> None
+    | DConstructor _ -> None
+    | DRecursor info ->
+      let major_index =
+        add
+          (add (add info.rec_num_params info.rec_num_motives)
+            info.rec_num_minors)
+          info.rec_num_indices
+      in
+      core_major_induct major_index d.decl_type
+    | _ -> None
+  in
+  let elim_arg =
+    match d.decl_kind_of with
+    | DAssumption -> None
+    | DDefinition ->
+      (match d.decl_value with
+       | Some val0 -> c_elim_arg_of lookup env val0
+       | None -> None)
+    | _ -> None
+  in
+  let non_prop =
+    match d.decl_kind_of with
+    | DInductive _ -> c_type_is_non_prop_sort d.decl_type
+    | _ -> False
+  in
+  let ty_c = c_of_expr nat_ready str_ready d.decl_type in
+  Pair ({ cd_decl = d; cd_type = ty_c; cd_rules = rules; cd_major_induct =
+  maj; cd_elim_arg = elim_arg; cd_is_non_prop_type = non_prop }, hc1)
 
 (** val c_get_compiled :
-    declaration_lookup -> bool -> bool -> name -> compiled_decl option c_act **)
+    declaration_lookup -> environment -> bool -> bool -> name ->
+    compiled_decl option c_act **)
 
-let c_get_compiled lookup nat_ready str_ready n0 st =
+let c_get_compiled lookup env nat_ready str_ready n0 st =
   let h = hash_name n0 in
   (match cache_find1 h st.cs_decl_cache with
    | Some bucket ->
@@ -20920,37 +21814,135 @@ let c_get_compiled lookup nat_ready str_ready n0 st =
       | None ->
         (match lookup n0 with
          | Some d ->
-           let cd = c_compile_decl nat_ready str_ready d in
-           let st' = { cs_whnf_cache = st.cs_whnf_cache; cs_infer_cache =
-             st.cs_infer_cache; cs_defeq_cache = st.cs_defeq_cache;
+           let Pair (cd, hc') =
+             c_compile_decl_hc lookup env nat_ready str_ready d st.cs_hc
+           in
+           let st' = { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+             st.cs_infer_chk_cache; cs_infer_nochk_cache =
+             st.cs_infer_nochk_cache; cs_defeq_cache = st.cs_defeq_cache;
              cs_fail_cache = st.cs_fail_cache; cs_equiv = st.cs_equiv;
              cs_decl_cache =
              (PositiveMap.add h (Cons ((Pair (n0, cd)), bucket))
                st.cs_decl_cache);
-             cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx }
+             cs_val_cache = st.cs_val_cache; cs_lsubst_cache =
+             st.cs_lsubst_cache; cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx =
+             st.cs_next_ctx; cs_hc = hc' }
            in
            Pair ((Accept (Some cd)), st')
          | None -> Pair ((Accept None), st)))
    | None ->
      (match lookup n0 with
       | Some d ->
-        let cd = c_compile_decl nat_ready str_ready d in
-        let st' = { cs_whnf_cache = st.cs_whnf_cache; cs_infer_cache =
-          st.cs_infer_cache; cs_defeq_cache = st.cs_defeq_cache;
+        let Pair (cd, hc') =
+          c_compile_decl_hc lookup env nat_ready str_ready d st.cs_hc
+        in
+        let st' = { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+          st.cs_infer_chk_cache; cs_infer_nochk_cache =
+          st.cs_infer_nochk_cache; cs_defeq_cache = st.cs_defeq_cache;
           cs_fail_cache = st.cs_fail_cache; cs_equiv = st.cs_equiv;
           cs_decl_cache =
           (PositiveMap.add h (Cons ((Pair (n0, cd)), Nil)) st.cs_decl_cache);
-          cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx }
+          cs_val_cache = st.cs_val_cache; cs_lsubst_cache =
+          st.cs_lsubst_cache; cs_ctx_trie = st.cs_ctx_trie; cs_next_ctx =
+          st.cs_next_ctx; cs_hc = hc' }
         in
         Pair ((Accept (Some cd)), st')
       | None -> Pair ((Accept None), st)))
 
-(** val c_get_constant :
-    declaration_lookup -> bool -> bool -> name list -> name -> level list ->
-    compiled_decl c_act **)
+(** val c_get_compiled_val :
+    bool -> bool -> declaration -> cexpr option c_act **)
 
-let c_get_constant lookup nat_ready str_ready ps n0 us =
-  c_bind (c_get_compiled lookup nat_ready str_ready n0) (fun cd_opt ->
+let c_get_compiled_val nat_ready str_ready d =
+  match d.decl_value with
+  | Some v ->
+    (fun st ->
+      let n0 = d.decl_name in
+      let h = hash_name n0 in
+      (match cache_find1 h st.cs_val_cache with
+       | Some bucket ->
+         (match c_val_bucket_find n0 bucket with
+          | Some vc -> Pair ((Accept (Some vc)), st)
+          | None ->
+            let Pair (vc, hc') = hc_of_expr nat_ready str_ready v st.cs_hc in
+            let st' = { cs_whnf_cache = st.cs_whnf_cache;
+              cs_infer_chk_cache = st.cs_infer_chk_cache;
+              cs_infer_nochk_cache = st.cs_infer_nochk_cache;
+              cs_defeq_cache = st.cs_defeq_cache; cs_fail_cache =
+              st.cs_fail_cache; cs_equiv = st.cs_equiv; cs_decl_cache =
+              st.cs_decl_cache; cs_val_cache =
+              (PositiveMap.add h (Cons ((Pair (n0, vc)), bucket))
+                st.cs_val_cache);
+              cs_lsubst_cache = st.cs_lsubst_cache; cs_ctx_trie =
+              st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx; cs_hc = hc' }
+            in
+            Pair ((Accept (Some vc)), st'))
+       | None ->
+         let Pair (vc, hc') = hc_of_expr nat_ready str_ready v st.cs_hc in
+         let st' = { cs_whnf_cache = st.cs_whnf_cache; cs_infer_chk_cache =
+           st.cs_infer_chk_cache; cs_infer_nochk_cache =
+           st.cs_infer_nochk_cache; cs_defeq_cache = st.cs_defeq_cache;
+           cs_fail_cache = st.cs_fail_cache; cs_equiv = st.cs_equiv;
+           cs_decl_cache = st.cs_decl_cache; cs_val_cache =
+           (PositiveMap.add h (Cons ((Pair (n0, vc)), Nil)) st.cs_val_cache);
+           cs_lsubst_cache = st.cs_lsubst_cache; cs_ctx_trie =
+           st.cs_ctx_trie; cs_next_ctx = st.cs_next_ctx; cs_hc = hc' }
+         in
+         Pair ((Accept (Some vc)), st')))
+  | None -> c_ret None
+
+(** val c_should_cache_whnf :
+    declaration_lookup -> c_context -> cexpr -> bool **)
+
+let c_should_cache_whnf lookup g e = match e with
+| CFVar (_, n0) ->
+  (match c_find_free n0 g.cc_free with
+   | Some b -> (match b.cb_value with
+                | Some _ -> True
+                | None -> False)
+   | None -> False)
+| CConst (_, _, _) ->
+  (match fst (c_spine e Nil) with
+   | CConst (_, n0, _) ->
+     (match lookup n0 with
+      | Some d ->
+        (match d.decl_kind_of with
+         | DAssumption -> False
+         | DOpaque -> False
+         | DInductive _ -> False
+         | DConstructor _ ->
+           (match name_eqb n0 core_zero_name with
+            | True -> True
+            | False -> name_eqb n0 core_succ_name)
+         | _ -> True)
+      | None -> False)
+   | _ -> True)
+| CApp (_, _, _) ->
+  (match fst (c_spine e Nil) with
+   | CConst (_, n0, _) ->
+     (match lookup n0 with
+      | Some d ->
+        (match d.decl_kind_of with
+         | DAssumption -> False
+         | DOpaque -> False
+         | DInductive _ -> False
+         | DConstructor _ ->
+           (match name_eqb n0 core_zero_name with
+            | True -> True
+            | False -> name_eqb n0 core_succ_name)
+         | _ -> True)
+      | None -> False)
+   | _ -> True)
+| CLet (_, _, _, _, _, _) -> True
+| CProj (_, _, _, _) -> True
+| CMData (_, _) -> True
+| _ -> False
+
+(** val c_get_constant :
+    declaration_lookup -> environment -> bool -> bool -> name list -> name ->
+    level list -> compiled_decl c_act **)
+
+let c_get_constant lookup env nat_ready str_ready ps n0 us =
+  c_bind (c_get_compiled lookup env nat_ready str_ready n0) (fun cd_opt ->
     match cd_opt with
     | Some cd ->
       let d = cd.cd_decl in
@@ -20966,36 +21958,49 @@ let c_get_constant lookup nat_ready str_ready ps n0 us =
            (fun _ -> c_bind (c_pure (check_levels ps us)) (fun _ -> c_ret cd)))
     | None -> c_pure (Reject UnknownConstant))
 
-(** val c_unfold :
-    declaration_lookup -> bool -> bool -> name list -> cexpr -> cexpr option
+(** val c_unfold_compiled :
+    bool -> bool -> compiled_decl -> level list -> cexpr list -> cexpr option
     c_act **)
 
-let c_unfold lookup nat_ready str_ready ps e =
+let c_unfold_compiled nat_ready str_ready cd us args =
+  let d = cd.cd_decl in
+  (match d.decl_kind_of with
+   | DDefinition ->
+     c_bind (c_get_compiled_val nat_ready str_ready d) (fun val_opt ->
+       match val_opt with
+       | Some value ->
+         c_bind (c_subst_levels_cached d.decl_params us value) (fun inst ->
+           c_bind (c_id_op (cm_beta_id inst args)) (fun res ->
+             c_ret (Some res)))
+       | None -> c_pure (Reject MalformedDeclaration))
+   | DTheorem ->
+     c_bind (c_get_compiled_val nat_ready str_ready d) (fun val_opt ->
+       match val_opt with
+       | Some value ->
+         c_bind (c_subst_levels_cached d.decl_params us value) (fun inst ->
+           c_bind (c_id_op (cm_beta_id inst args)) (fun res ->
+             c_ret (Some res)))
+       | None -> c_pure (Reject MalformedDeclaration))
+   | DPrimitive _ ->
+     c_bind (c_get_compiled_val nat_ready str_ready d) (fun val_opt ->
+       match val_opt with
+       | Some value ->
+         c_bind (c_subst_levels_cached d.decl_params us value) (fun inst ->
+           c_bind (c_id_op (cm_beta_id inst args)) (fun res ->
+             c_ret (Some res)))
+       | None -> c_pure (Reject MalformedDeclaration))
+   | _ -> c_ret None)
+
+(** val c_unfold :
+    declaration_lookup -> environment -> bool -> bool -> name list -> cexpr
+    -> cexpr option c_act **)
+
+let c_unfold lookup env nat_ready str_ready ps e =
   let Pair (head, args) = c_spine e Nil in
   (match head with
    | CConst (_, n0, us) ->
-     c_bind (c_get_constant lookup nat_ready str_ready ps n0 us) (fun cd ->
-       let d = cd.cd_decl in
-       (match d.decl_kind_of with
-        | DDefinition ->
-          (match cd.cd_value with
-           | Some value ->
-             c_ret (Some
-               (c_beta (c_subst_levels d.decl_params us value) args))
-           | None -> c_pure (Reject MalformedDeclaration))
-        | DTheorem ->
-          (match cd.cd_value with
-           | Some value ->
-             c_ret (Some
-               (c_beta (c_subst_levels d.decl_params us value) args))
-           | None -> c_pure (Reject MalformedDeclaration))
-        | DPrimitive _ ->
-          (match cd.cd_value with
-           | Some value ->
-             c_ret (Some
-               (c_beta (c_subst_levels d.decl_params us value) args))
-           | None -> c_pure (Reject MalformedDeclaration))
-        | _ -> c_ret None))
+     c_bind (c_get_constant lookup env nat_ready str_ready ps n0 us)
+       (fun cd -> c_unfold_compiled nat_ready str_ready cd us args)
    | _ -> c_ret None)
 
 (** val c_delta_info : declaration_lookup -> cexpr -> declaration option **)
@@ -21048,6 +22053,36 @@ let c_delta_sides lookup t0 s =
      | None -> Pair (True, True))
   | None -> Pair (True, True)
 
+(** val c_occurs_bounded : nat -> nat -> expr -> bool **)
+
+let rec c_occurs_bounded fuel target e =
+  match fuel with
+  | O -> True
+  | S fuel0 ->
+    (match e with
+     | EBVar i -> Nat.eqb i target
+     | EApp (f, a) ->
+       (match c_occurs_bounded fuel0 target f with
+        | True -> True
+        | False -> c_occurs_bounded fuel0 target a)
+     | ELam (_, _, d, b) ->
+       (match c_occurs_bounded fuel0 target d with
+        | True -> True
+        | False -> c_occurs_bounded fuel0 (S target) b)
+     | EPi (_, _, d, b) ->
+       (match c_occurs_bounded fuel0 target d with
+        | True -> True
+        | False -> c_occurs_bounded fuel0 (S target) b)
+     | ELet (_, t0, v, b, _) ->
+       (match match c_occurs_bounded fuel0 target t0 with
+              | True -> True
+              | False -> c_occurs_bounded fuel0 target v with
+        | True -> True
+        | False -> c_occurs_bounded fuel0 (S target) b)
+     | EProj (_, _, a) -> c_occurs_bounded fuel0 target a
+     | EMData a -> c_occurs_bounded fuel0 target a
+     | _ -> False)
+
 (** val c_erasing_delta : declaration_lookup -> cexpr -> bool **)
 
 let c_erasing_delta lookup e =
@@ -21059,12 +22094,19 @@ let c_erasing_delta lookup e =
       | Cons (_, _) ->
         (match lookup n0 with
          | Some d ->
-           (match d.decl_value with
-            | Some e0 ->
-              (match e0 with
-               | ELam (_, _, _, body) -> negb (core_occurs O body)
-               | _ -> False)
-            | None -> False)
+           (match d.decl_kind_of with
+            | DDefinition ->
+              (match d.decl_value with
+               | Some e0 ->
+                 (match e0 with
+                  | ELam (_, _, _, body) ->
+                    negb
+                      (c_occurs_bounded (S (S (S (S (S (S (S (S (S (S (S (S
+                        (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
+                        (S (S O)))))))))))))))))))))))))))))))) O body)
+                  | _ -> False)
+               | None -> False)
+            | _ -> False)
          | None -> False))
    | _ -> False)
 
@@ -21189,7 +22231,8 @@ let rec c_apply_type rec0 g ty = function
   c_bind (rec0.cm_whnf g ty) (fun ty0 ->
     match ty0 with
     | CPi (_, _, _, _, body) ->
-      c_apply_type rec0 g (c_instantiate body arg) args0
+      c_bind (c_id_op (cm_instantiate_id body arg)) (fun ty' ->
+        c_apply_type rec0 g ty' args0)
     | _ -> c_pure (Reject ExpectedPi))
 
 (** val c_occurs : nat -> cexpr -> bool **)
@@ -21232,7 +22275,7 @@ let rec c_projection_field rec0 fuel g owner value prop0 skip index ty =
     | CPi (_, _, _, domain, body) ->
       let verify_prop = fun _ ->
         c_bind (cm_sort_of rec0 g domain) (fun sort ->
-          c_bind (c_pure (level_equiv fuel sort LZero)) (fun is_prop ->
+          c_bind (c_pure (c_is_prop_level fuel sort)) (fun is_prop ->
             c_pure (require is_prop TypeMismatch)))
       in
       (match skip with
@@ -21249,8 +22292,14 @@ let rec c_projection_field rec0 fuel g owner value prop0 skip index ty =
             | True -> verify_prop Tt
             | False -> c_ret Tt)
            (fun _ ->
-           c_projection_field rec0 fuel g owner value prop0 skip0 (S index)
-             (c_instantiate body (mk_cproj owner index value))))
+           c_bind
+             (c_id_op (fun nid -> Pair
+               ((c_tag_dag nid (mk_cproj owner index value)),
+               (Coq_Pos.succ nid))))
+             (fun p ->
+             c_bind (c_id_op (cm_instantiate_id body p)) (fun ty' ->
+               c_projection_field rec0 fuel g owner value prop0 skip0 (S
+                 index) ty'))))
     | _ -> c_pure (Reject ExpectedPi))
 
 (** val c_infer_projection :
@@ -21287,7 +22336,8 @@ let c_infer_projection lookup env nat_ready str_ready =
               | Cons (ctor, l) ->
                 (match l with
                  | Nil ->
-                   c_bind (c_get_compiled lookup nat_ready str_ready ctor)
+                   c_bind
+                     (c_get_compiled lookup env nat_ready str_ready ctor)
                      (fun cd_opt ->
                      match cd_opt with
                      | Some cd ->
@@ -21300,13 +22350,16 @@ let c_infer_projection lookup env nat_ready str_ready =
                                 TypeMismatch))
                             (fun _ ->
                             c_bind
-                              (c_apply_type rec0 g
-                                (c_subst_levels d.decl_params us cd.cd_type)
-                                (firstn info.ind_num_params args))
-                              (fun ty ->
-                              c_bind (cm_sort_of rec0 g st0) (fun u ->
-                                c_projection_field rec0 fuel g owner value
-                                  (negb (core_level_positive u)) index O ty)))
+                              (c_subst_levels_cached d.decl_params us
+                                cd.cd_type)
+                              (fun ty0 ->
+                              c_bind
+                                (c_apply_type rec0 g ty0
+                                  (firstn info.ind_num_params args))
+                                (fun ty ->
+                                c_bind (cm_sort_of rec0 g st0) (fun u ->
+                                  c_projection_field rec0 fuel g owner value
+                                    (negb (core_level_positive u)) index O ty))))
                         | _ -> c_pure (Reject MalformedDeclaration))
                      | None -> c_pure (Reject UnknownConstant))
                  | Cons (_, _) -> c_pure (Reject TypeMismatch)))
@@ -21477,7 +22530,7 @@ let c_to_constructor lookup env nat_ready =
                        (match k_rule with
                         | True ->
                           c_bind (cm_sort_of rec0 g ty0) (fun sort ->
-                            c_bind (c_pure (level_equiv fuel sort LZero))
+                            c_bind (c_pure (c_is_prop_level fuel sort))
                               (fun prop0 ->
                               match prop0 with
                               | True ->
@@ -21519,7 +22572,7 @@ let c_reduce_recursor_compiled lookup env nat_ready =
      let major_index = add first_index info.rec_num_indices in
      (match nth_error args major_index with
       | Some major ->
-        (match core_major_induct major_index d.decl_type with
+        (match cd.cd_major_induct with
          | Some owner ->
            c_bind
              (c_to_constructor lookup env nat_ready rec0 fuel g owner
@@ -21549,14 +22602,16 @@ let c_reduce_recursor_compiled lookup env nat_ready =
                                 | False -> False) with
                        | True -> c_ret None
                        | False ->
-                         let rhs_inst = c_subst_levels d.decl_params us rhs_c
-                         in
-                         let new_args =
-                           app (firstn first_index args)
-                             (app (skipn ci.ctor_num_params fields)
-                               (skipn (S major_index) args))
-                         in
-                         c_ret (Some (c_beta rhs_inst new_args)))
+                         c_bind
+                           (c_subst_levels_cached d.decl_params us rhs_c)
+                           (fun rhs_inst ->
+                           let new_args =
+                             app (firstn first_index args)
+                               (app (skipn ci.ctor_num_params fields)
+                                 (skipn (S major_index) args))
+                           in
+                           c_bind (c_id_op (cm_beta_id rhs_inst new_args))
+                             (fun res -> c_ret (Some res))))
                     | None -> c_ret None)
                  | None -> c_ret None)
               | _ -> c_ret None))
@@ -21572,7 +22627,7 @@ let c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g e =
   let Pair (head, args) = c_spine e Nil in
   (match head with
    | CConst (_, n0, us) ->
-     c_bind (c_get_compiled lookup nat_ready str_ready n0) (fun cd_opt ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready n0) (fun cd_opt ->
        match cd_opt with
        | Some cd ->
          c_reduce_recursor_compiled lookup env nat_ready rec0 fuel g cd us
@@ -21654,9 +22709,12 @@ let c_reduce_quotient_parts lookup rec0 g qk args =
                                 | DQuotient q ->
                                   (match q with
                                    | QCtor ->
-                                     c_ret (Some
-                                       (c_apps (mk_capp fn representative)
-                                         (skipn (S index) args)))
+                                     c_bind
+                                       (c_id_op
+                                         (cm_apps_id fn (Cons
+                                           (representative,
+                                           (skipn (S index) args)))))
+                                       (fun res -> c_ret (Some res))
                                    | _ -> c_ret None)
                                 | _ -> c_ret None)
                              | None -> c_ret None)
@@ -21693,7 +22751,7 @@ let c_infer_step lookup env nat_ready str_ready =
       match e with
       | CBVar (_, i) ->
         (match nth_error g.cc_bound i with
-         | Some b -> c_ret (c_lift (S i) O b.cb_type)
+         | Some b -> c_id_op (cm_lift_id (S i) O b.cb_type)
          | None -> c_pure (Reject LooseBoundVariable))
       | CFVar (_, n0) ->
         (match c_find_free n0 g.cc_free with
@@ -21704,9 +22762,9 @@ let c_infer_step lookup env nat_ready str_ready =
         c_bind (c_pure (check_level ps u)) (fun _ ->
           c_ret (mk_csort (LSucc u)))
       | CConst (_, n0, us) ->
-        c_bind (c_get_constant lookup nat_ready str_ready ps n0 us)
+        c_bind (c_get_constant lookup env nat_ready str_ready ps n0 us)
           (fun cd ->
-          c_ret (c_subst_levels cd.cd_decl.decl_params us cd.cd_type))
+          c_subst_levels_cached cd.cd_decl.decl_params us cd.cd_type)
       | CApp (_, f, a) ->
         c_bind (c_infer_step0 rec0 fuel ps checking g f) (fun ft ->
           c_bind (rec0.cm_whnf g ft) (fun ft0 ->
@@ -21720,7 +22778,7 @@ let c_infer_step lookup env nat_ready str_ready =
                      c_bind (cm_app_type_defeq rec0 g a domain arg_type)
                        (fun ok -> c_pure (require ok TypeMismatch)))
                  | False -> c_ret Tt)
-                (fun _ -> c_ret (c_instantiate body a))
+                (fun _ -> c_id_op (cm_instantiate_id body a))
             | _ -> c_pure (Reject ExpectedPi)))
       | CLam (_, n0, bi, domain, body) ->
         c_bind
@@ -21738,7 +22796,9 @@ let c_infer_step lookup env nat_ready str_ready =
           (fun _ ->
           c_bind (c_push_binding g domain None) (fun gb ->
             c_bind (c_infer_step0 rec0 fuel ps checking gb body) (fun bt ->
-              c_ret (mk_cpi n0 bi domain bt))))
+              c_id_op (fun nid -> Pair
+                ((c_tag_dag nid (mk_cpi n0 bi domain bt)),
+                (Coq_Pos.succ nid))))))
       | CPi (_, _, _, domain, body) ->
         c_bind (c_infer_step0 rec0 fuel ps checking g domain) (fun dt ->
           c_bind (rec0.cm_whnf g dt) (fun dt0 ->
@@ -21778,7 +22838,7 @@ let c_infer_step lookup env nat_ready str_ready =
           (fun _ ->
           c_bind (c_push_binding g ty (Some value)) (fun gb ->
             c_bind (c_infer_step0 rec0 fuel ps checking gb body) (fun bt ->
-              c_ret (c_instantiate bt value))))
+              c_id_op (cm_instantiate_id bt value))))
       | CProj (_, owner, index, value) ->
         (match Accessor.core_inductive resolve env owner with
          | Some _ ->
@@ -21806,30 +22866,22 @@ let c_infer_step lookup env nat_ready str_ready =
     match negb (c_should_cache_infer e) with
     | True -> compute st
     | False ->
-      let cid = g.cc_id in
-      let h =
-        chash_mix
-          (match checking with
-           | True -> XI (XO (XI (XO (XI (XO (XO XH))))))
-           | False -> XI (XI (XI (XO (XI (XO (XO XH)))))))
-          (chash_mix cid (ce_hash e))
+      let Pair (p, hc1) = hc_intern e st.cs_hc in
+      let Pair (_, eid) = p in
+      let st1 = st_set_hc hc1 st in
+      let cid = match c_is_closed_no_fvar e with
+                | True -> XH
+                | False -> g.cc_id
       in
-      (match c_infer_find_h h checking cid e st with
-       | Some ty -> Pair ((Accept ty), st)
+      (match c_infer_find checking cid eid st1 with
+       | Some ty -> Pair ((Accept ty), st1)
        | None ->
-         let Pair (res, st') = compute st in
+         let Pair (res, st') = compute st1 in
          (match res with
           | Accept ty ->
-            Pair ((Accept ty), (c_infer_put_h h checking cid e ty st'))
+            Pair ((Accept ty), (c_infer_put checking cid eid ty st'))
           | _ -> Pair (res, st'))))
   in c_infer_step0
-
-(** val c_is_closed_no_fvar : cexpr -> bool **)
-
-let c_is_closed_no_fvar e =
-  match negb (ce_hfv e) with
-  | True -> Nat.eqb (ce_lbr e) O
-  | False -> False
 
 (** val c_nat_probe_allowed : reduction_mode -> cexpr -> cexpr -> bool **)
 
@@ -21857,7 +22909,9 @@ let c_whnf_core_step lookup env nat_ready str_ready rec0 fuel ps cheap g e = mat
   (match nth_error g.cc_bound i with
    | Some b ->
      (match b.cb_value with
-      | Some v -> rec0.cm_whnf_core cheap g (c_lift (S i) O v)
+      | Some v ->
+        c_bind (c_id_op (cm_lift_id (S i) O v)) (fun red ->
+          rec0.cm_whnf_core cheap g red)
       | None -> c_ret e)
    | None -> c_pure (Reject LooseBoundVariable))
 | CFVar (_, n0) ->
@@ -21870,7 +22924,7 @@ let c_whnf_core_step lookup env nat_ready str_ready rec0 fuel ps cheap g e = mat
 | CMVar (_, _) -> c_pure (Reject MetaVariable)
 | CSort (_, u) -> c_bind (c_pure (check_level ps u)) (fun _ -> c_ret e)
 | CConst (_, n0, us) ->
-  c_bind (c_get_constant lookup nat_ready str_ready ps n0 us) (fun _ ->
+  c_bind (c_get_constant lookup env nat_ready str_ready ps n0 us) (fun _ ->
     c_ret e)
 | CApp (_, _, _) ->
   let Pair (head, args) = c_spine e Nil in
@@ -21879,592 +22933,601 @@ let c_whnf_core_step lookup env nat_ready str_ready rec0 fuel ps cheap g e = mat
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CFVar (_, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CMVar (_, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CSort (_, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CConst (_, n0, us) ->
-     c_bind (c_get_constant lookup nat_ready str_ready ps n0 us) (fun cd ->
+     c_bind (c_get_constant lookup env nat_ready str_ready ps n0 us)
+       (fun cd ->
        match cd.cd_decl.decl_kind_of with
        | DRecursor _ ->
          c_bind
@@ -22484,887 +23547,903 @@ let c_whnf_core_step lookup env nat_ready str_ready rec0 fuel ps cheap g e = mat
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
-   | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta head args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
+   | CLam (_, _, _, _, _) ->
+     c_bind (c_id_op (cm_beta_id head args)) (fun red ->
+       rec0.cm_whnf_core cheap g red)
    | CPi (_, _, _, _, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CLet (_, _, _, _, _, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CProj (_, _, _, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CMData (_, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt)))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt))))
    | CLit (_, _) ->
      c_bind (rec0.cm_whnf_core cheap g head) (fun fn ->
        match fn with
        | CBVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CFVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMVar (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CSort (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CConst (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CApp (_, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
-       | CLam (_, _, _, _, _) -> rec0.cm_whnf_core cheap g (c_beta fn args)
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
+       | CLam (_, _, _, _, _) ->
+         c_bind (c_id_op (cm_beta_id fn args)) (fun red ->
+           rec0.cm_whnf_core cheap g red)
        | CPi (_, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLet (_, _, _, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CProj (_, _, _, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CMData (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))
        | CLit (_, _) ->
-         let rebuilt = c_apps fn args in
-         c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
-           c_bind
-             (match quot with
-              | Some value -> c_ret (Some value)
-              | None ->
-                c_reduce_recursor lookup env nat_ready str_ready rec0 fuel g
-                  rebuilt)
-             (fun step ->
-             match step with
-             | Some value -> rec0.cm_whnf_core cheap g value
-             | None -> c_ret rebuilt))))
+         c_bind (c_id_op (cm_apps_id fn args)) (fun rebuilt ->
+           c_bind (c_reduce_quotient lookup rec0 g rebuilt) (fun quot ->
+             c_bind
+               (match quot with
+                | Some value -> c_ret (Some value)
+                | None ->
+                  c_reduce_recursor lookup env nat_ready str_ready rec0 fuel
+                    g rebuilt)
+               (fun step ->
+               match step with
+               | Some value -> rec0.cm_whnf_core cheap g value
+               | None -> c_ret rebuilt)))))
 | CLet (_, _, _, value, body, _) ->
-  rec0.cm_whnf_core cheap g (c_instantiate body value)
+  c_bind (c_hc_op (hc_intern_ce value)) (fun v' ->
+    c_bind (c_id_op (cm_instantiate_id body v')) (fun red ->
+      rec0.cm_whnf_core cheap g red))
 | CProj (_, owner, index, value) ->
   c_bind
     (c_reduce_projection_with lookup env rec0
@@ -23475,22 +24554,15 @@ type c_add_step_res =
     name list -> c_context -> cexpr -> n -> c_add_step_res c_act **)
 
 let c_nat_add_one_step lookup env nat_ready str_ready rec0 fuel ps g cur acc st =
-  let cached_opt =
-    match cur with
-    | CBVar (_, _) -> None
-    | CFVar (_, _) -> None
-    | CMVar (_, _) -> None
-    | CSort (_, _) -> None
-    | CConst (_, _, _) ->
-      let cid = g.cc_id in
-      c_whnf_find_h (chash_mix cid (ce_hash cur)) cid cur st
-    | _ -> None
-  in
-  (match cached_opt with
+  let cid = g.cc_id in
+  let Pair (p, hc1) = hc_intern cur st.cs_hc in
+  let Pair (_, cur_id) = p in
+  let st1 = st_set_hc hc1 st in
+  (match c_whnf_find cid cur_id st1 with
    | Some cached ->
      (match c_nat_value cached with
-      | Some na -> Pair ((Accept (CAddDone (N.add na acc))), st)
-      | None -> Pair ((Accept CAddFallback), st))
+      | Some na -> Pair ((Accept (CAddDone (N.add na acc))), st1)
+      | None -> Pair ((Accept CAddFallback), st1))
    | None ->
      c_bind
        (c_whnf_core_step lookup env nat_ready str_ready rec0 fuel ps False g
@@ -23500,8 +24572,8 @@ let c_nat_add_one_step lookup env nat_ready str_ready rec0 fuel ps g cur acc st 
        | Some na -> c_ret (CAddDone (N.add na acc))
        | None ->
          (match c_is_nat_add lookup cur' with
-          | Some p ->
-            let Pair (a', b') = p in
+          | Some p0 ->
+            let Pair (a', b') = p0 in
             (match c_is_non_let_local g b' with
              | True -> c_ret CAddFallback
              | False ->
@@ -23512,31 +24584,31 @@ let c_nat_add_one_step lookup env nat_ready str_ready rec0 fuel ps g cur acc st 
           | None ->
             (match cur' with
              | CBVar (_, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CFVar (_, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CMVar (_, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CSort (_, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CConst (_, _, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
@@ -23544,25 +24616,25 @@ let c_nat_add_one_step lookup env nat_ready str_ready rec0 fuel ps g cur acc st 
              | CApp (_, c0, a') ->
                (match c0 with
                 | CBVar (_, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CFVar (_, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CMVar (_, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CSort (_, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
@@ -23573,96 +24645,97 @@ let c_nat_add_one_step lookup env nat_ready str_ready rec0 fuel ps g cur acc st 
                      (match name_eqb m core_succ_name with
                       | True -> c_ret (CAddNext (a', (N.succ acc)))
                       | False ->
-                        c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                        c_bind
+                          (c_unfold lookup env nat_ready str_ready ps cur')
                           (fun unfolded ->
                           match unfolded with
                           | Some next -> c_ret (CAddNext (next, acc))
                           | None -> c_ret CAddFallback))
                    | Cons (_, _) ->
-                     c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                     c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                        (fun unfolded ->
                        match unfolded with
                        | Some next -> c_ret (CAddNext (next, acc))
                        | None -> c_ret CAddFallback))
                 | CApp (_, _, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CLam (_, _, _, _, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CPi (_, _, _, _, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CLet (_, _, _, _, _, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CProj (_, _, _, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CMData (_, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback)
                 | CLit (_, _) ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps cur')
+                  c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                     (fun unfolded ->
                     match unfolded with
                     | Some next -> c_ret (CAddNext (next, acc))
                     | None -> c_ret CAddFallback))
              | CLam (_, _, _, _, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CPi (_, _, _, _, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CLet (_, _, _, _, _, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CProj (_, _, _, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CMData (_, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback)
              | CLit (_, _) ->
-               c_bind (c_unfold lookup nat_ready str_ready ps cur')
+               c_bind (c_unfold lookup env nat_ready str_ready ps cur')
                  (fun unfolded ->
                  match unfolded with
                  | Some next -> c_ret (CAddNext (next, acc))
                  | None -> c_ret CAddFallback))))
-       st)
+       st1)
 
 (** val c_nat_add_inner :
     declaration_lookup -> environment -> bool -> bool -> nat -> c_methods ->
@@ -23713,448 +24786,195 @@ let c_whnf_round_step lookup env nat_ready str_ready bool_ready rec0 fuel ps g e
   c_bind
     (c_whnf_core_step lookup env nat_ready str_ready rec0 fuel ps False g e)
     (fun reduced ->
-    match reduced with
-    | CBVar (_, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
+    let Pair (head, args) = c_spine reduced Nil in
+    (match head with
+     | CConst (_, n0, us) ->
+       (match match name_eqb n0 core_reduce_bool_name with
+              | True -> True
+              | False -> name_eqb n0 core_reduce_nat_name with
+        | True -> c_pure (Decline UnsupportedExpression)
+        | False ->
+          c_bind (c_get_constant lookup env nat_ready str_ready ps n0 us)
+            (fun cd ->
+            match cd.cd_decl.decl_kind_of with
+            | DDefinition ->
+              c_bind (c_unfold_compiled nat_ready str_ready cd us args)
+                (fun unfolded ->
+                c_ret
+                  (match unfolded with
+                   | Some v -> CWhnfContinue v
+                   | None -> CWhnfDone reduced))
+            | DTheorem ->
+              c_bind (c_unfold_compiled nat_ready str_ready cd us args)
+                (fun unfolded ->
+                c_ret
+                  (match unfolded with
+                   | Some v -> CWhnfContinue v
+                   | None -> CWhnfDone reduced))
+            | DConstructor _ ->
+              (match us with
+               | Nil ->
+                 (match args with
+                  | Nil ->
+                    (match match name_eqb n0 core_zero_name with
+                           | True -> nat_ready
+                           | False -> False with
+                     | True -> c_ret (CWhnfDone (mk_cnat N0))
+                     | False -> c_ret (CWhnfDone reduced))
+                  | Cons (a, l) ->
+                    (match l with
+                     | Nil ->
+                       (match match match name_eqb n0 core_succ_name with
+                                    | True -> nat_ready
+                                    | False -> False with
+                              | True -> negb (c_is_non_let_local g a)
+                              | False -> False with
+                        | True ->
+                          c_bind (rec0.cm_whnf g a) (fun a' ->
+                            match c_nat_value a' with
+                            | Some av ->
+                              c_ret (CWhnfDone (mk_cnat (N.succ av)))
+                            | None -> c_ret (CWhnfDone reduced))
+                        | False -> c_ret (CWhnfDone reduced))
+                     | Cons (_, _) -> c_ret (CWhnfDone reduced)))
+               | Cons (_, _) -> c_ret (CWhnfDone reduced))
+            | DPrimitive op ->
               c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
+                (match us with
+                 | Nil ->
+                   (match op with
+                    | PNatAdd ->
+                      (match args with
+                       | Nil -> c_ret None
+                       | Cons (a, l) ->
+                         (match l with
+                          | Nil -> c_ret None
+                          | Cons (b, l0) ->
+                            (match l0 with
+                             | Nil ->
+                               (match nat_ready with
+                                | True ->
+                                  c_bind
+                                    (match match c_is_closed_no_fvar a with
+                                           | True ->
+                                             negb (c_is_non_let_local g b)
+                                           | False -> False with
+                                     | True ->
+                                       c_bind (rec0.cm_whnf g b) (fun bv ->
+                                         match c_nat_value bv with
+                                         | Some nb ->
+                                           c_nat_add_outer lookup env
+                                             nat_ready str_ready
+                                             c_nat_add_outer_limit rec0 fuel
+                                             ps g a nb
+                                         | None -> c_ret None)
+                                     | False -> c_ret None)
+                                    (fun add_f ->
+                                    match add_f with
+                                    | Some v -> c_ret (Some v)
+                                    | None ->
+                                      (match match c_is_non_let_local g a with
+                                             | True -> True
+                                             | False -> c_is_non_let_local g b with
+                                       | True -> c_ret None
+                                       | False ->
+                                         c_bind (rec0.cm_whnf g a) (fun a' ->
+                                           match c_nat_value a' with
+                                           | Some av ->
+                                             c_bind (rec0.cm_whnf g b)
+                                               (fun b' ->
+                                               match c_nat_value b' with
+                                               | Some bv ->
+                                                 c_ret (Some
+                                                   (mk_cnat (N.add av bv)))
+                                               | None -> c_ret None)
+                                           | None -> c_ret None)))
+                                | False -> c_ret None)
+                             | Cons (_, _) -> c_ret None)))
+                    | PNatPred ->
+                      (match args with
+                       | Nil -> c_ret None
+                       | Cons (a, l) ->
+                         (match l with
+                          | Nil ->
+                            (match match nat_ready with
+                                   | True -> negb (c_is_non_let_local g a)
+                                   | False -> False with
+                             | True ->
+                               c_bind (rec0.cm_whnf g a) (fun a' ->
+                                 match c_nat_value a' with
+                                 | Some av ->
+                                   c_ret (Some (mk_cnat (N.pred av)))
+                                 | None -> c_ret None)
+                             | False -> c_ret None)
+                          | Cons (b, l0) ->
+                            (match l0 with
+                             | Nil ->
+                               (match match nat_ready with
+                                      | True ->
+                                        negb
+                                          (match c_is_non_let_local g a with
+                                           | True -> True
+                                           | False -> c_is_non_let_local g b)
+                                      | False -> False with
+                                | True ->
+                                  c_bind (rec0.cm_whnf g a) (fun a' ->
+                                    match c_nat_value a' with
+                                    | Some av ->
+                                      c_bind (rec0.cm_whnf g b) (fun b' ->
+                                        match c_nat_value b' with
+                                        | Some bv ->
+                                          c_pure
+                                            (c_binary_nat bool_ready fuel op
+                                              av bv)
+                                        | None -> c_ret None)
+                                    | None -> c_ret None)
+                                | False -> c_ret None)
+                             | Cons (_, _) -> c_ret None)))
+                    | PNatBitwise -> c_ret None
+                    | _ ->
+                      (match args with
+                       | Nil -> c_ret None
+                       | Cons (a, l) ->
+                         (match l with
+                          | Nil -> c_ret None
+                          | Cons (b, l0) ->
+                            (match l0 with
+                             | Nil ->
+                               (match match nat_ready with
+                                      | True ->
+                                        negb
+                                          (match c_is_non_let_local g a with
+                                           | True -> True
+                                           | False -> c_is_non_let_local g b)
+                                      | False -> False with
+                                | True ->
+                                  c_bind (rec0.cm_whnf g a) (fun a' ->
+                                    match c_nat_value a' with
+                                    | Some av ->
+                                      c_bind (rec0.cm_whnf g b) (fun b' ->
+                                        match c_nat_value b' with
+                                        | Some bv ->
+                                          c_pure
+                                            (c_binary_nat bool_ready fuel op
+                                              av bv)
+                                        | None -> c_ret None)
+                                    | None -> c_ret None)
+                                | False -> c_ret None)
+                             | Cons (_, _) -> c_ret None))))
+                 | Cons (_, _) -> c_ret None)
+                (fun fast ->
+                match fast with
                 | Some value -> c_ret (CWhnfDone value)
                 | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
+                  c_bind (c_unfold_compiled nat_ready str_ready cd us args)
                     (fun unfolded ->
                     c_ret
                       (match unfolded with
                        | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CFVar (_, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CMVar (_, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CSort (_, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CConst (_, n0, _) ->
-      (match match name_eqb n0 core_zero_name with
-             | True -> nat_ready
-             | False -> False with
-       | True -> c_ret (CWhnfDone (mk_cnat N0))
-       | False ->
-         c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-           (fun unfolded ->
-           c_ret
-             (match unfolded with
-              | Some v -> CWhnfContinue v
-              | None -> CWhnfDone reduced)))
-    | CApp (_, _, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CLam (_, _, _, _, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CPi (_, _, _, _, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CLet (_, _, _, _, _, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CProj (_, _, _, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CMData (_, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced)))))
-    | CLit (_, _) ->
-      c_bind (c_pure (c_reduce_native reduced)) (fun nat_hook ->
-        match nat_hook with
-        | Some value -> c_ret (CWhnfDone value)
-        | None ->
-          c_bind
-            (match c_is_nat_add lookup reduced with
-             | Some p ->
-               let Pair (a, b) = p in
-               (match match match c_is_closed_no_fvar a with
-                            | True -> negb (c_is_non_let_local g b)
-                            | False -> False with
-                      | True -> nat_ready
-                      | False -> False with
-                | True ->
-                  c_bind (rec0.cm_whnf g b) (fun bv ->
-                    match c_nat_value bv with
-                    | Some nb ->
-                      c_nat_add_outer lookup env nat_ready str_ready
-                        c_nat_add_outer_limit rec0 fuel ps g a nb
-                    | None -> c_ret None)
-                | False -> c_ret None)
-             | None -> c_ret None)
-            (fun add_fast ->
-            match add_fast with
-            | Some value -> c_ret (CWhnfDone value)
-            | None ->
-              c_bind
-                (c_reduce_nat lookup nat_ready bool_ready rec0 fuel g reduced)
-                (fun native ->
-                match native with
-                | Some value -> c_ret (CWhnfDone value)
-                | None ->
-                  c_bind (c_unfold lookup nat_ready str_ready ps reduced)
-                    (fun unfolded ->
-                    c_ret
-                      (match unfolded with
-                       | Some v -> CWhnfContinue v
-                       | None -> CWhnfDone reduced))))))
+                       | None -> CWhnfDone reduced)))
+            | _ -> c_ret (CWhnfDone reduced)))
+     | _ -> c_ret (CWhnfDone reduced)))
 
 (** val c_whnf_loop_aux :
     declaration_lookup -> environment -> bool -> bool -> bool -> nat ->
@@ -24179,22 +24999,27 @@ let rec c_whnf_loop_aux lookup env nat_ready str_ready bool_ready rounds rec0 fu
     c_methods -> nat -> name list -> c_context -> cexpr -> cexpr c_act **)
 
 let c_whnf_loop lookup env nat_ready str_ready bool_ready rounds rec0 fuel ps g e st =
-  match negb (c_should_cache_whnf g e) with
+  match negb (c_should_cache_whnf lookup g e) with
   | True ->
     c_whnf_loop_aux lookup env nat_ready str_ready bool_ready rounds rec0
       fuel ps g e st
   | False ->
-    let cid = g.cc_id in
-    let h = chash_mix cid (ce_hash e) in
-    (match c_whnf_find_h h cid e st with
-     | Some r -> Pair ((Accept r), st)
+    let Pair (p, hc1) = hc_intern e st.cs_hc in
+    let Pair (_, eid) = p in
+    let st1 = st_set_hc hc1 st in
+    let cid = match c_is_closed_no_fvar e with
+              | True -> XH
+              | False -> g.cc_id
+    in
+    (match c_whnf_find cid eid st1 with
+     | Some r -> Pair ((Accept r), st1)
      | None ->
        let Pair (res, st') =
          c_whnf_loop_aux lookup env nat_ready str_ready bool_ready rounds
-           rec0 fuel ps g e st
+           rec0 fuel ps g e st1
        in
        (match res with
-        | Accept r -> Pair ((Accept r), (c_whnf_put_h h cid e r st'))
+        | Accept r -> Pair ((Accept r), (c_whnf_put cid eid r st'))
         | _ -> Pair (res, st')))
 
 (** val c_eta_compare :
@@ -24209,8 +25034,12 @@ let c_eta_compare rec0 g domain body other =
           match ok with
           | True ->
             c_bind (c_push_binding g domain None) (fun gb ->
-              rec0.cm_defeq gb body
-                (mk_capp (c_lift (S O) O other) (mk_cbvar O)))
+              c_bind (c_id_op (cm_lift_id (S O) O other)) (fun o1 ->
+                c_bind
+                  (c_id_op (fun nid -> Pair
+                    ((c_tag_dag nid (mk_capp o1 (mk_cbvar O))),
+                    (Coq_Pos.succ nid))))
+                  (fun app0 -> rec0.cm_defeq gb body app0)))
           | False -> c_ret False)
       | _ -> c_ret False))
 
@@ -24291,43 +25120,52 @@ let c_delta_congruent lookup rec0 fuel g t0 s st =
                          | False -> c_erasing_delta lookup s)
                     | False -> False with
               | True ->
-                let cid = g.cc_id in
-                let Pair (p, hpair) = c_defeq_hashes cid t0 s in
-                let Pair (h1, h2) = p in
-                (match c_fail_mem_h hpair cid t0 s st with
-                 | True -> Pair ((Accept False), st)
+                let Pair (p, hc1) = hc_intern t0 st.cs_hc in
+                let Pair (_, id1) = p in
+                let Pair (p0, hc2) = hc_intern s hc1 in
+                let Pair (_, id2) = p0 in
+                let st1 = st_set_hc hc2 st in
+                let cid =
+                  match match c_is_closed_no_fvar t0 with
+                        | True -> c_is_closed_no_fvar s
+                        | False -> False with
+                  | True -> XH
+                  | False -> g.cc_id
+                in
+                let Pair (lo, hi) = c_defeq_order id1 id2 in
+                (match c_fail_mem cid lo hi st1 with
+                 | True -> Pair ((Accept False), st1)
                  | False ->
-                   (match c_defeq_find_h h1 h2 hpair cid t0 s st with
+                   (match c_defeq_find cid lo hi st1 with
                     | Some b ->
                       (match b with
-                       | True -> Pair ((Accept True), st)
+                       | True -> Pair ((Accept True), st1)
                        | False ->
                          let Pair (res, st') =
-                           c_congruent_apps lookup rec0 fuel g t0 s st
+                           c_congruent_apps lookup rec0 fuel g t0 s st1
                          in
                          (match res with
                           | Accept b0 ->
                             (match b0 with
                              | True ->
                                Pair ((Accept True),
-                                 (c_defeq_put_h h1 h2 hpair cid t0 s True st'))
+                                 (c_defeq_put cid lo hi True st'))
                              | False ->
                                Pair ((Accept False),
-                                 (c_fail_put_h hpair cid t0 s st')))
+                                 (c_fail_put cid lo hi st')))
                           | _ -> Pair (res, st')))
                     | None ->
                       let Pair (res, st') =
-                        c_congruent_apps lookup rec0 fuel g t0 s st
+                        c_congruent_apps lookup rec0 fuel g t0 s st1
                       in
                       (match res with
                        | Accept b ->
                          (match b with
                           | True ->
                             Pair ((Accept True),
-                              (c_defeq_put_h h1 h2 hpair cid t0 s True st'))
+                              (c_defeq_put cid lo hi True st'))
                           | False ->
-                            Pair ((Accept False),
-                              (c_fail_put_h hpair cid t0 s st')))
+                            Pair ((Accept False), (c_fail_put cid lo hi st')))
                        | _ -> Pair (res, st'))))
               | False -> Pair ((Accept False), st))
            | _ -> Pair ((Accept False), st))
@@ -24566,14 +25404,7 @@ let c_compare_after_whnf lookup env rec0 fuel g t0 s =
      | CSort (_, u) ->
        (match s with
         | CSort (_, v) -> c_pure (level_equiv fuel u v)
-        | _ ->
-          c_bind (rec0.cm_infer g t0) (fun tt ->
-            c_bind (cm_sort_of rec0 g tt) (fun sort ->
-              c_bind (c_pure (level_equiv fuel sort LZero)) (fun is_prop ->
-                match is_prop with
-                | True ->
-                  c_bind (rec0.cm_infer g s) (fun st -> rec0.cm_defeq g tt st)
-                | False -> c_compare_fallback lookup env rec0 fuel g t0 s))))
+        | _ -> c_compare_fallback lookup env rec0 fuel g t0 s)
      | CLam (_, _, _, a, b) ->
        (match s with
         | CLam (_, _, _, c, d) ->
@@ -24583,14 +25414,7 @@ let c_compare_after_whnf lookup env rec0 fuel g t0 s =
               c_bind (c_push_binding g a None) (fun gb ->
                 rec0.cm_defeq gb b d)
             | False -> c_ret False)
-        | _ ->
-          c_bind (rec0.cm_infer g t0) (fun tt ->
-            c_bind (cm_sort_of rec0 g tt) (fun sort ->
-              c_bind (c_pure (level_equiv fuel sort LZero)) (fun is_prop ->
-                match is_prop with
-                | True ->
-                  c_bind (rec0.cm_infer g s) (fun st -> rec0.cm_defeq g tt st)
-                | False -> c_compare_fallback lookup env rec0 fuel g t0 s))))
+        | _ -> c_compare_fallback lookup env rec0 fuel g t0 s)
      | CPi (_, _, _, a, b) ->
        (match s with
         | CPi (_, _, _, c, d) ->
@@ -24600,14 +25424,7 @@ let c_compare_after_whnf lookup env rec0 fuel g t0 s =
               c_bind (c_push_binding g a None) (fun gb ->
                 rec0.cm_defeq gb b d)
             | False -> c_ret False)
-        | _ ->
-          c_bind (rec0.cm_infer g t0) (fun tt ->
-            c_bind (cm_sort_of rec0 g tt) (fun sort ->
-              c_bind (c_pure (level_equiv fuel sort LZero)) (fun is_prop ->
-                match is_prop with
-                | True ->
-                  c_bind (rec0.cm_infer g s) (fun st -> rec0.cm_defeq g tt st)
-                | False -> c_compare_fallback lookup env rec0 fuel g t0 s))))
+        | _ -> c_compare_fallback lookup env rec0 fuel g t0 s)
      | CLit (_, l) ->
        (match l with
         | LitNat n0 ->
@@ -24615,61 +25432,16 @@ let c_compare_after_whnf lookup env rec0 fuel g t0 s =
            | CLit (_, l0) ->
              (match l0 with
               | LitNat m -> c_ret (N.eqb n0 m)
-              | LitString _ ->
-                c_bind (rec0.cm_infer g t0) (fun tt ->
-                  c_bind (cm_sort_of rec0 g tt) (fun sort ->
-                    c_bind (c_pure (level_equiv fuel sort LZero))
-                      (fun is_prop ->
-                      match is_prop with
-                      | True ->
-                        c_bind (rec0.cm_infer g s) (fun st ->
-                          rec0.cm_defeq g tt st)
-                      | False ->
-                        c_compare_fallback lookup env rec0 fuel g t0 s))))
-           | _ ->
-             c_bind (rec0.cm_infer g t0) (fun tt ->
-               c_bind (cm_sort_of rec0 g tt) (fun sort ->
-                 c_bind (c_pure (level_equiv fuel sort LZero))
-                   (fun is_prop ->
-                   match is_prop with
-                   | True ->
-                     c_bind (rec0.cm_infer g s) (fun st ->
-                       rec0.cm_defeq g tt st)
-                   | False -> c_compare_fallback lookup env rec0 fuel g t0 s))))
+              | LitString _ -> c_compare_fallback lookup env rec0 fuel g t0 s)
+           | _ -> c_compare_fallback lookup env rec0 fuel g t0 s)
         | LitString a ->
           (match s with
            | CLit (_, l0) ->
              (match l0 with
-              | LitNat _ ->
-                c_bind (rec0.cm_infer g t0) (fun tt ->
-                  c_bind (cm_sort_of rec0 g tt) (fun sort ->
-                    c_bind (c_pure (level_equiv fuel sort LZero))
-                      (fun is_prop ->
-                      match is_prop with
-                      | True ->
-                        c_bind (rec0.cm_infer g s) (fun st ->
-                          rec0.cm_defeq g tt st)
-                      | False ->
-                        c_compare_fallback lookup env rec0 fuel g t0 s)))
+              | LitNat _ -> c_compare_fallback lookup env rec0 fuel g t0 s
               | LitString b -> c_ret (eqb2 a b))
-           | _ ->
-             c_bind (rec0.cm_infer g t0) (fun tt ->
-               c_bind (cm_sort_of rec0 g tt) (fun sort ->
-                 c_bind (c_pure (level_equiv fuel sort LZero))
-                   (fun is_prop ->
-                   match is_prop with
-                   | True ->
-                     c_bind (rec0.cm_infer g s) (fun st ->
-                       rec0.cm_defeq g tt st)
-                   | False -> c_compare_fallback lookup env rec0 fuel g t0 s)))))
-     | _ ->
-       c_bind (rec0.cm_infer g t0) (fun tt ->
-         c_bind (cm_sort_of rec0 g tt) (fun sort ->
-           c_bind (c_pure (level_equiv fuel sort LZero)) (fun is_prop ->
-             match is_prop with
-             | True ->
-               c_bind (rec0.cm_infer g s) (fun st -> rec0.cm_defeq g tt st)
-             | False -> c_compare_fallback lookup env rec0 fuel g t0 s))))
+           | _ -> c_compare_fallback lookup env rec0 fuel g t0 s))
+     | _ -> c_compare_fallback lookup env rec0 fuel g t0 s)
 
 (** val c_quick :
     c_methods -> nat -> c_context -> cexpr -> cexpr -> bool option c_act **)
@@ -24717,17 +25489,32 @@ let c_quick rec0 fuel g t0 s st =
      | _ -> Pair ((Accept None), st))
 
 (** val c_proof_irrel :
-    c_methods -> nat -> c_context -> cexpr -> cexpr -> bool option c_act **)
+    declaration_lookup -> environment -> bool -> bool -> c_methods -> nat ->
+    c_context -> cexpr -> cexpr -> bool option c_act **)
 
-let c_proof_irrel rec0 fuel g t0 s =
+let c_proof_irrel lookup env nat_ready str_ready rec0 fuel g t0 s =
   c_bind (rec0.cm_infer g t0) (fun ty ->
-    c_bind (cm_sort_of rec0 g ty) (fun sort ->
-      c_bind (c_pure (level_equiv fuel sort LZero)) (fun is_prop ->
-        match is_prop with
-        | True ->
-          c_bind (rec0.cm_infer g s) (fun sty ->
-            c_bind (rec0.cm_defeq g ty sty) (fun ok -> c_ret (Some ok)))
-        | False -> c_ret None)))
+    c_bind
+      (match fst (c_spine ty Nil) with
+       | CSort (_, _) -> c_ret True
+       | CConst (_, n0, _) ->
+         c_bind (c_get_compiled lookup env nat_ready str_ready n0)
+           (fun cd_opt ->
+           match cd_opt with
+           | Some cd -> c_ret cd.cd_is_non_prop_type
+           | None -> c_ret False)
+       | _ -> c_ret False)
+      (fun non_prop ->
+      match non_prop with
+      | True -> c_ret None
+      | False ->
+        c_bind (cm_sort_of rec0 g ty) (fun sort ->
+          c_bind (c_pure (c_is_prop_level fuel sort)) (fun is_prop ->
+            match is_prop with
+            | True ->
+              c_bind (rec0.cm_infer g s) (fun sty ->
+                c_bind (rec0.cm_defeq g ty sty) (fun ok -> c_ret (Some ok)))
+            | False -> c_ret None))))
 
 (** val c_offset :
     bool -> c_methods -> c_context -> cexpr -> cexpr -> bool option c_act **)
@@ -24868,11 +25655,411 @@ let c_nat_congr_worth_trying lookup t0 s =
                  | Cons (_, _) -> False)))
         | Cons (_, _) -> False))
 
-(** val c_lazy_delta :
-    declaration_lookup -> bool -> bool -> bool -> nat -> c_methods -> nat ->
-    name list -> c_context -> cexpr -> cexpr -> c_conversion_progress c_act **)
+(** val c_scrutinee_ready :
+    declaration_lookup -> environment -> bool -> bool -> reducibility_hints
+    option -> cexpr -> bool c_act **)
 
-let rec c_lazy_delta lookup nat_ready str_ready bool_ready rounds rec0 fuel ps g t0 s =
+let c_scrutinee_ready lookup env nat_ready str_ready other_hints scr = match scr with
+| CBVar (_, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CFVar (_, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CMVar (_, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CSort (_, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CConst (_, _, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CApp (_, _, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CLam (_, _, _, _, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CPi (_, _, _, _, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CLet (_, _, _, _, _, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CProj (_, _, _, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CMData (_, _) ->
+  (match fst (c_spine scr Nil) with
+   | CConst (_, cn, _) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready cn) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match d.decl_kind_of with
+          | DDefinition ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DTheorem ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | DConstructor _ -> c_ret True
+          | DPrimitive _ ->
+            (match other_hints with
+             | Some oh -> c_ret (hints_lt (effective_hints d) oh)
+             | None ->
+               (match cd.cd_elim_arg with
+                | Some _ -> c_ret True
+                | None -> c_ret False))
+          | _ -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+| CLit (_, _) -> c_ret True
+
+(** val c_is_ready_branch_elim :
+    declaration_lookup -> environment -> bool -> bool -> reducibility_hints
+    option -> cexpr -> bool c_act **)
+
+let c_is_ready_branch_elim lookup env nat_ready str_ready other_hints e =
+  let Pair (head, args) = c_spine e Nil in
+  (match head with
+   | CConst (_, n0, us) ->
+     c_bind (c_get_compiled lookup env nat_ready str_ready n0) (fun cd_opt ->
+       match cd_opt with
+       | Some cd ->
+         let d = cd.cd_decl in
+         (match cd.cd_elim_arg with
+          | Some p ->
+            let Pair (arity, idx) = p in
+            (match match Nat.eqb (length d.decl_params) (length us) with
+                   | True -> Nat.leb arity (length args)
+                   | False -> False with
+             | True ->
+               (match nth_error args idx with
+                | Some scr ->
+                  c_scrutinee_ready lookup env nat_ready str_ready
+                    other_hints scr
+                | None -> c_ret False)
+             | False -> c_ret False)
+          | None -> c_ret False)
+       | None -> c_ret False)
+   | _ -> c_ret False)
+
+(** val c_lazy_delta :
+    declaration_lookup -> environment -> bool -> bool -> bool -> nat ->
+    c_methods -> nat -> name list -> c_context -> cexpr -> cexpr ->
+    c_conversion_progress c_act **)
+
+let rec c_lazy_delta lookup env nat_ready str_ready bool_ready rounds rec0 fuel ps g t0 s =
   match rounds with
   | O -> c_pure (Decline OutOfFuel)
   | S rounds0 ->
@@ -24884,192 +26071,341 @@ let rec c_lazy_delta lookup nat_ready str_ready bool_ready rounds rec0 fuel ps g
           match offset with
           | Some ok -> c_ret (CConversionDone ok)
           | None ->
-            let left_nat = c_nat_probe_head lookup t0 in
-            let right_nat = c_nat_probe_head lookup s in
-            let try_congr =
-              match match match match left_nat with
-                                | True -> right_nat
-                                | False -> False with
-                          | True -> c_is_closed_no_fvar t0
-                          | False -> False with
-                    | True -> c_is_closed_no_fvar s
-                    | False -> False with
-              | True -> c_nat_congr_worth_trying lookup t0 s
-              | False -> True
-            in
             c_bind
-              (match try_congr with
-               | True -> c_delta_congruent lookup rec0 fuel g t0 s
-               | False -> c_ret False)
-              (fun same ->
-              match same with
-              | True -> c_ret (CConversionDone True)
+              (c_is_ready_branch_elim lookup env nat_ready str_ready None t0)
+              (fun br_t ->
+              match br_t with
+              | True ->
+                c_bind (c_unfold lookup env nat_ready str_ready ps t0)
+                  (fun td ->
+                  match td with
+                  | Some e ->
+                    c_bind (rec0.cm_whnf_core True g e) (fun tn ->
+                      c_lazy_delta lookup env nat_ready str_ready bool_ready
+                        rounds0 rec0 fuel ps g tn s)
+                  | None -> c_ret (CConversionStuck (t0, s)))
               | False ->
-                c_bind (c_opposite_projection lookup rec0 g t0 s)
-                  (fun projected ->
-                  match projected with
-                  | Some p ->
-                    let Pair (tn, sn) = p in
-                    c_lazy_delta lookup nat_ready str_ready bool_ready
-                      rounds0 rec0 fuel ps g tn sn
-                  | None ->
-                    let Pair (unfold_left, unfold_right) =
-                      c_delta_sides lookup t0 s
+                c_bind
+                  (c_is_ready_branch_elim lookup env nat_ready str_ready None
+                    s)
+                  (fun br_s ->
+                  match br_s with
+                  | True ->
+                    c_bind (c_unfold lookup env nat_ready str_ready ps s)
+                      (fun sd ->
+                      match sd with
+                      | Some e ->
+                        c_bind (rec0.cm_whnf_core True g e) (fun sn ->
+                          c_lazy_delta lookup env nat_ready str_ready
+                            bool_ready rounds0 rec0 fuel ps g t0 sn)
+                      | None -> c_ret (CConversionStuck (t0, s)))
+                  | False ->
+                    let left_nat = c_nat_probe_head lookup t0 in
+                    let right_nat = c_nat_probe_head lookup s in
+                    let try_congr =
+                      match match match match left_nat with
+                                        | True -> right_nat
+                                        | False -> False with
+                                  | True -> c_is_closed_no_fvar t0
+                                  | False -> False with
+                            | True -> c_is_closed_no_fvar s
+                            | False -> False with
+                      | True -> c_nat_congr_worth_trying lookup t0 s
+                      | False -> True
                     in
-                    let both_delta =
-                      match c_delta_info lookup t0 with
-                      | Some _ ->
-                        (match c_delta_info lookup s with
-                         | Some _ -> True
-                         | None -> False)
-                      | None -> False
-                    in
-                    (match match match match both_delta with
-                                       | True -> unfold_left
-                                       | False -> False with
-                                 | True -> unfold_right
-                                 | False -> False with
-                           | True ->
-                             (match negb left_nat with
-                              | True -> right_nat
-                              | False -> False)
-                           | False -> False with
-                     | True ->
-                       c_bind (c_unfold lookup nat_ready str_ready ps t0)
-                         (fun td ->
-                         match td with
-                         | Some e ->
-                           c_bind (rec0.cm_whnf_core True g e) (fun tn ->
-                             c_lazy_delta lookup nat_ready str_ready
-                               bool_ready rounds0 rec0 fuel ps g tn s)
-                         | None -> c_ret (CConversionStuck (t0, s)))
-                     | False ->
-                       (match match match match both_delta with
-                                          | True -> unfold_left
-                                          | False -> False with
-                                    | True -> unfold_right
-                                    | False -> False with
+                    c_bind
+                      (match try_congr with
+                       | True -> c_delta_congruent lookup rec0 fuel g t0 s
+                       | False -> c_ret False)
+                      (fun same ->
+                      match same with
+                      | True -> c_ret (CConversionDone True)
+                      | False ->
+                        c_bind (c_opposite_projection lookup rec0 g t0 s)
+                          (fun projected ->
+                          match projected with
+                          | Some p ->
+                            let Pair (tn, sn) = p in
+                            c_lazy_delta lookup env nat_ready str_ready
+                              bool_ready rounds0 rec0 fuel ps g tn sn
+                          | None ->
+                            let dt_opt = c_delta_info lookup t0 in
+                            let ds_opt = c_delta_info lookup s in
+                            let Pair (unfold_left, unfold_right) =
+                              c_delta_sides lookup t0 s
+                            in
+                            let both_delta =
+                              match dt_opt with
+                              | Some _ ->
+                                (match ds_opt with
+                                 | Some _ -> True
+                                 | None -> False)
+                              | None -> False
+                            in
+                            c_bind
+                              (match dt_opt with
+                               | Some dt ->
+                                 (match ds_opt with
+                                  | Some ds ->
+                                    (match hints_lt (effective_hints dt)
+                                             (effective_hints ds) with
+                                     | True ->
+                                       c_is_ready_branch_elim lookup env
+                                         nat_ready str_ready (Some
+                                         (effective_hints ds)) t0
+                                     | False -> c_ret False)
+                                  | None -> c_ret False)
+                               | None -> c_ret False)
+                              (fun br_lt ->
+                              match br_lt with
                               | True ->
-                                (match left_nat with
-                                 | True -> negb right_nat
-                                 | False -> False)
-                              | False -> False with
-                        | True ->
-                          c_bind (c_unfold lookup nat_ready str_ready ps s)
-                            (fun sd ->
-                            match sd with
-                            | Some e ->
-                              c_bind (rec0.cm_whnf_core True g e) (fun sn ->
-                                c_lazy_delta lookup nat_ready str_ready
-                                  bool_ready rounds0 rec0 fuel ps g t0 sn)
-                            | None -> c_ret (CConversionStuck (t0, s)))
-                        | False ->
-                          let eligible =
-                            pair_probe_guard left_nat right_nat (fun _ ->
-                              c_nat_probe_allowed rec0.cm_mode t0 s)
-                          in
-                          c_bind
-                            (match match unfold_left with
-                                   | True -> eligible
-                                   | False -> False with
-                             | True ->
-                               c_reduce_nat lookup nat_ready bool_ready rec0
-                                 fuel g t0
-                             | False -> c_ret None)
-                            (fun tn ->
-                            match tn with
-                            | Some tn0 ->
-                              c_bind (rec0.cm_defeq g tn0 s) (fun ok ->
-                                c_ret (CConversionDone ok))
-                            | None ->
-                              c_bind
-                                (match match unfold_right with
-                                       | True -> eligible
-                                       | False -> False with
-                                 | True ->
-                                   c_reduce_nat lookup nat_ready bool_ready
-                                     rec0 fuel g s
-                                 | False -> c_ret None)
-                                (fun sn ->
-                                match sn with
-                                | Some sn0 ->
-                                  c_bind (rec0.cm_defeq g t0 sn0) (fun ok ->
-                                    c_ret (CConversionDone ok))
-                                | None ->
-                                  c_bind (c_pure (c_reduce_native t0))
-                                    (fun nat_t ->
-                                    match nat_t with
-                                    | Some tn0 ->
-                                      c_bind (rec0.cm_defeq g tn0 s)
-                                        (fun ok -> c_ret (CConversionDone ok))
-                                    | None ->
-                                      c_bind (c_pure (c_reduce_native s))
-                                        (fun nat_s ->
-                                        match nat_s with
-                                        | Some sn0 ->
-                                          c_bind (rec0.cm_defeq g t0 sn0)
-                                            (fun ok ->
-                                            c_ret (CConversionDone ok))
-                                        | None ->
+                                c_bind
+                                  (c_unfold lookup env nat_ready str_ready ps
+                                    t0)
+                                  (fun td ->
+                                  match td with
+                                  | Some e ->
+                                    c_bind (rec0.cm_whnf_core True g e)
+                                      (fun tn ->
+                                      c_lazy_delta lookup env nat_ready
+                                        str_ready bool_ready rounds0 rec0
+                                        fuel ps g tn s)
+                                  | None -> c_ret (CConversionStuck (t0, s)))
+                              | False ->
+                                c_bind
+                                  (match dt_opt with
+                                   | Some dt ->
+                                     (match ds_opt with
+                                      | Some ds ->
+                                        (match hints_lt (effective_hints ds)
+                                                 (effective_hints dt) with
+                                         | True ->
+                                           c_is_ready_branch_elim lookup env
+                                             nat_ready str_ready (Some
+                                             (effective_hints dt)) s
+                                         | False -> c_ret False)
+                                      | None -> c_ret False)
+                                   | None -> c_ret False)
+                                  (fun br_rt ->
+                                  match br_rt with
+                                  | True ->
+                                    c_bind
+                                      (c_unfold lookup env nat_ready
+                                        str_ready ps s)
+                                      (fun sd ->
+                                      match sd with
+                                      | Some e ->
+                                        c_bind (rec0.cm_whnf_core True g e)
+                                          (fun sn ->
+                                          c_lazy_delta lookup env nat_ready
+                                            str_ready bool_ready rounds0 rec0
+                                            fuel ps g t0 sn)
+                                      | None ->
+                                        c_ret (CConversionStuck (t0, s)))
+                                  | False ->
+                                    (match match match match both_delta with
+                                                       | True -> unfold_left
+                                                       | False -> False with
+                                                 | True -> unfold_right
+                                                 | False -> False with
+                                           | True ->
+                                             (match negb left_nat with
+                                              | True -> right_nat
+                                              | False -> False)
+                                           | False -> False with
+                                     | True ->
+                                       c_bind
+                                         (c_unfold lookup env nat_ready
+                                           str_ready ps t0)
+                                         (fun td ->
+                                         match td with
+                                         | Some e ->
+                                           c_bind
+                                             (rec0.cm_whnf_core True g e)
+                                             (fun tn ->
+                                             c_lazy_delta lookup env
+                                               nat_ready str_ready bool_ready
+                                               rounds0 rec0 fuel ps g tn s)
+                                         | None ->
+                                           c_ret (CConversionStuck (t0, s)))
+                                     | False ->
+                                       (match match match match both_delta with
+                                                          | True ->
+                                                            unfold_left
+                                                          | False -> False with
+                                                    | True -> unfold_right
+                                                    | False -> False with
+                                              | True ->
+                                                (match left_nat with
+                                                 | True -> negb right_nat
+                                                 | False -> False)
+                                              | False -> False with
+                                        | True ->
                                           c_bind
-                                            (match unfold_left with
+                                            (c_unfold lookup env nat_ready
+                                              str_ready ps s)
+                                            (fun sd ->
+                                            match sd with
+                                            | Some e ->
+                                              c_bind
+                                                (rec0.cm_whnf_core True g e)
+                                                (fun sn ->
+                                                c_lazy_delta lookup env
+                                                  nat_ready str_ready
+                                                  bool_ready rounds0 rec0
+                                                  fuel ps g t0 sn)
+                                            | None ->
+                                              c_ret (CConversionStuck (t0, s)))
+                                        | False ->
+                                          let eligible =
+                                            pair_probe_guard left_nat
+                                              right_nat (fun _ ->
+                                              c_nat_probe_allowed
+                                                rec0.cm_mode t0 s)
+                                          in
+                                          c_bind
+                                            (match match unfold_left with
+                                                   | True -> eligible
+                                                   | False -> False with
                                              | True ->
-                                               c_unfold lookup nat_ready
-                                                 str_ready ps t0
+                                               c_reduce_nat lookup nat_ready
+                                                 bool_ready rec0 fuel g t0
                                              | False -> c_ret None)
-                                            (fun td ->
-                                            c_bind
-                                              (match unfold_right with
-                                               | True ->
-                                                 c_unfold lookup nat_ready
-                                                   str_ready ps s
-                                               | False -> c_ret None)
-                                              (fun sd ->
-                                              match td with
-                                              | Some _ ->
-                                                c_bind
-                                                  (match td with
-                                                   | Some e ->
-                                                     rec0.cm_whnf_core True g
-                                                       e
-                                                   | None -> c_ret t0)
-                                                  (fun tn0 ->
+                                            (fun tn ->
+                                            match tn with
+                                            | Some tn0 ->
+                                              c_bind (rec0.cm_defeq g tn0 s)
+                                                (fun ok ->
+                                                c_ret (CConversionDone ok))
+                                            | None ->
+                                              c_bind
+                                                (match match unfold_right with
+                                                       | True -> eligible
+                                                       | False -> False with
+                                                 | True ->
+                                                   c_reduce_nat lookup
+                                                     nat_ready bool_ready
+                                                     rec0 fuel g s
+                                                 | False -> c_ret None)
+                                                (fun sn ->
+                                                match sn with
+                                                | Some sn0 ->
                                                   c_bind
-                                                    (match sd with
-                                                     | Some e ->
-                                                       rec0.cm_whnf_core True
-                                                         g e
-                                                     | None -> c_ret s)
-                                                    (fun sn0 ->
-                                                    c_lazy_delta lookup
-                                                      nat_ready str_ready
-                                                      bool_ready rounds0 rec0
-                                                      fuel ps g tn0 sn0))
-                                              | None ->
-                                                (match sd with
-                                                 | Some _ ->
-                                                   c_bind
-                                                     (match td with
-                                                      | Some e ->
-                                                        rec0.cm_whnf_core
-                                                          True g e
-                                                      | None -> c_ret t0)
-                                                     (fun tn0 ->
-                                                     c_bind
-                                                       (match sd with
-                                                        | Some e ->
-                                                          rec0.cm_whnf_core
-                                                            True g e
-                                                        | None -> c_ret s)
-                                                       (fun sn0 ->
-                                                       c_lazy_delta lookup
-                                                         nat_ready str_ready
-                                                         bool_ready rounds0
-                                                         rec0 fuel ps g tn0
-                                                         sn0))
-                                                 | None ->
-                                                   c_ret (CConversionStuck
-                                                     (t0, s)))))))))))))))
+                                                    (rec0.cm_defeq g t0 sn0)
+                                                    (fun ok ->
+                                                    c_ret (CConversionDone ok))
+                                                | None ->
+                                                  c_bind
+                                                    (c_pure
+                                                      (c_reduce_native t0))
+                                                    (fun nat_t ->
+                                                    match nat_t with
+                                                    | Some tn0 ->
+                                                      c_bind
+                                                        (rec0.cm_defeq g tn0
+                                                          s)
+                                                        (fun ok ->
+                                                        c_ret
+                                                          (CConversionDone ok))
+                                                    | None ->
+                                                      c_bind
+                                                        (c_pure
+                                                          (c_reduce_native s))
+                                                        (fun nat_s ->
+                                                        match nat_s with
+                                                        | Some sn0 ->
+                                                          c_bind
+                                                            (rec0.cm_defeq g
+                                                              t0 sn0)
+                                                            (fun ok ->
+                                                            c_ret
+                                                              (CConversionDone
+                                                              ok))
+                                                        | None ->
+                                                          c_bind
+                                                            (match unfold_left with
+                                                             | True ->
+                                                               c_unfold
+                                                                 lookup env
+                                                                 nat_ready
+                                                                 str_ready ps
+                                                                 t0
+                                                             | False ->
+                                                               c_ret None)
+                                                            (fun td ->
+                                                            c_bind
+                                                              (match unfold_right with
+                                                               | True ->
+                                                                 c_unfold
+                                                                   lookup env
+                                                                   nat_ready
+                                                                   str_ready
+                                                                   ps s
+                                                               | False ->
+                                                                 c_ret None)
+                                                              (fun sd ->
+                                                              match td with
+                                                              | Some _ ->
+                                                                c_bind
+                                                                  (match td with
+                                                                   | Some e ->
+                                                                    rec0.cm_whnf_core
+                                                                    True g e
+                                                                   | None ->
+                                                                    c_ret t0)
+                                                                  (fun tn0 ->
+                                                                  c_bind
+                                                                    (
+                                                                    match sd with
+                                                                    | Some e ->
+                                                                    rec0.cm_whnf_core
+                                                                    True g e
+                                                                    | None ->
+                                                                    c_ret s)
+                                                                    (fun sn0 ->
+                                                                    c_lazy_delta
+                                                                    lookup
+                                                                    env
+                                                                    nat_ready
+                                                                    str_ready
+                                                                    bool_ready
+                                                                    rounds0
+                                                                    rec0 fuel
+                                                                    ps g tn0
+                                                                    sn0))
+                                                              | None ->
+                                                                (match sd with
+                                                                 | Some _ ->
+                                                                   c_bind
+                                                                    (match td with
+                                                                    | Some e ->
+                                                                    rec0.cm_whnf_core
+                                                                    True g e
+                                                                    | None ->
+                                                                    c_ret t0)
+                                                                    (fun tn0 ->
+                                                                    c_bind
+                                                                    (match sd with
+                                                                    | Some e ->
+                                                                    rec0.cm_whnf_core
+                                                                    True g e
+                                                                    | None ->
+                                                                    c_ret s)
+                                                                    (fun sn0 ->
+                                                                    c_lazy_delta
+                                                                    lookup
+                                                                    env
+                                                                    nat_ready
+                                                                    str_ready
+                                                                    bool_ready
+                                                                    rounds0
+                                                                    rec0 fuel
+                                                                    ps g tn0
+                                                                    sn0))
+                                                                 | None ->
+                                                                   c_ret
+                                                                    (CConversionStuck
+                                                                    (t0, s)))))))))))))))))))
 
 (** val c_lazy_delta_proj :
     declaration_lookup -> environment -> bool -> bool -> nat -> c_methods ->
@@ -25100,12 +26436,12 @@ let rec c_lazy_delta_proj lookup env nat_ready str_ready rounds rec0 fuel ps g i
                 in
                 c_bind
                   (match unfold_left with
-                   | True -> c_unfold lookup nat_ready str_ready ps t0
+                   | True -> c_unfold lookup env nat_ready str_ready ps t0
                    | False -> c_ret None)
                   (fun td ->
                   c_bind
                     (match unfold_right with
-                     | True -> c_unfold lookup nat_ready str_ready ps s
+                     | True -> c_unfold lookup env nat_ready str_ready ps s
                      | False -> c_ret None)
                     (fun sd ->
                     match td with
@@ -25211,7 +26547,7 @@ let c_finish_conversion lookup cfg env nat_ready str_ready rec0 fuel ps g t0 s =
              | None -> c_compare_after_whnf lookup env rec0 fuel g t0 s))))
 
 (** val c_true_shortcut :
-    bool -> c_methods -> c_context -> cexpr -> cexpr -> bool c_act **)
+    bool -> c_methods -> c_context -> cexpr -> cexpr -> bool option c_act **)
 
 let c_true_shortcut bool_ready rec0 g t0 s =
   match match match c_is_true s with
@@ -25219,8 +26555,15 @@ let c_true_shortcut bool_ready rec0 g t0 s =
               | False -> False with
         | True -> bool_ready
         | False -> False with
-  | True -> c_bind (rec0.cm_whnf g t0) (fun tn -> c_ret (c_is_true tn))
-  | False -> c_ret False
+  | True ->
+    c_bind (rec0.cm_whnf g t0) (fun tn ->
+      match c_is_true tn with
+      | True -> c_ret (Some True)
+      | False ->
+        (match c_is_false tn with
+         | True -> c_ret (Some False)
+         | False -> c_ret None))
+  | False -> c_ret None
 
 (** val c_defeq_step :
     declaration_lookup -> fuel_config -> environment -> bool -> bool -> bool
@@ -25228,147 +26571,63 @@ let c_true_shortcut bool_ready rec0 g t0 s =
     c_act **)
 
 let c_defeq_step lookup cfg env nat_ready str_ready bool_ready rec0 fuel ps g t0 s st =
-  match fst
-          (c_alpha (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S (S
-            (S (S (S (S (S
-            O))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-            t0 s) with
-  | True -> Pair ((Accept True), st)
-  | False ->
-    let rec1 = cm_inference_only rec0 in
-    let work =
-      c_bind (c_quick rec1 fuel g t0 s) (fun quick ->
-        match quick with
-        | Some ok -> c_ret ok
-        | None ->
-          c_bind (c_true_shortcut bool_ready rec1 g t0 s) (fun shortcut ->
-            match shortcut with
-            | True -> c_ret True
-            | False ->
-              c_bind (c_proof_irrel rec1 fuel g t0 s) (fun irrelevant ->
-                match irrelevant with
-                | Some ok -> c_ret ok
-                | None ->
-                  c_bind (rec1.cm_whnf_core True g t0) (fun tn ->
-                    c_bind (rec1.cm_whnf_core True g s) (fun sn ->
-                      c_bind
-                        (c_lazy_delta lookup nat_ready str_ready bool_ready
-                          cfg.fc_lazy_delta rec1 fuel ps g tn sn)
-                        (fun progress ->
-                        match progress with
-                        | CConversionDone ok -> c_ret ok
-                        | CConversionStuck (tn0, sn0) ->
-                          c_finish_conversion lookup cfg env nat_ready
-                            str_ready rec1 fuel ps g tn0 sn0))))))
-    in
-    (match match c_is_trivial_defeq_expr t0 with
-           | True -> c_is_trivial_defeq_expr s
-           | False -> False with
-     | True -> work st
-     | False ->
-       let cid = g.cc_id in
-       let Pair (p, hpair) = c_defeq_hashes cid t0 s in
-       let Pair (h1, h2) = p in
-       (match c_defeq_find_h h1 h2 hpair cid t0 s st with
-        | Some v -> Pair ((Accept v), st)
-        | None ->
-          let Pair (res, st') = work st in
-          (match res with
-           | Accept v ->
-             Pair ((Accept v), (c_defeq_put_h h1 h2 hpair cid t0 s v st'))
-           | _ -> Pair (res, st'))))
+  let Pair (p, hc1) = hc_intern t0 st.cs_hc in
+  let Pair (t1, id1) = p in
+  let Pair (p0, hc2) = hc_intern s hc1 in
+  let Pair (s0, id2) = p0 in
+  let st1 = st_set_hc hc2 st in
+  (match Coq_Pos.eqb id1 id2 with
+   | True -> Pair ((Accept True), st1)
+   | False ->
+     let rec1 = cm_inference_only rec0 in
+     let work =
+       c_bind (c_quick rec1 fuel g t1 s0) (fun quick ->
+         match quick with
+         | Some ok -> c_ret ok
+         | None ->
+           c_bind (c_true_shortcut bool_ready rec1 g t1 s0) (fun shortcut ->
+             match shortcut with
+             | Some ok -> c_ret ok
+             | None ->
+               c_bind
+                 (c_proof_irrel lookup env nat_ready str_ready rec1 fuel g t1
+                   s0)
+                 (fun irrelevant ->
+                 match irrelevant with
+                 | Some ok -> c_ret ok
+                 | None ->
+                   c_bind (rec1.cm_whnf_core True g t1) (fun tn ->
+                     c_bind (rec1.cm_whnf_core True g s0) (fun sn ->
+                       c_bind
+                         (c_lazy_delta lookup env nat_ready str_ready
+                           bool_ready cfg.fc_lazy_delta rec1 fuel ps g tn sn)
+                         (fun progress ->
+                         match progress with
+                         | CConversionDone ok -> c_ret ok
+                         | CConversionStuck (tn0, sn0) ->
+                           c_finish_conversion lookup cfg env nat_ready
+                             str_ready rec1 fuel ps g tn0 sn0))))))
+     in
+     (match match c_is_trivial_defeq_expr t1 with
+            | True -> c_is_trivial_defeq_expr s0
+            | False -> False with
+      | True -> work st1
+      | False ->
+        let cid =
+          match match c_is_closed_no_fvar t1 with
+                | True -> c_is_closed_no_fvar s0
+                | False -> False with
+          | True -> XH
+          | False -> g.cc_id
+        in
+        let Pair (lo, hi) = c_defeq_order id1 id2 in
+        (match c_defeq_find cid lo hi st1 with
+         | Some v -> Pair ((Accept v), st1)
+         | None ->
+           let Pair (res, st') = work st1 in
+           (match res with
+            | Accept v -> Pair ((Accept v), (c_defeq_put cid lo hi v st'))
+            | _ -> Pair (res, st')))))
 
 (** val c_checker_mode :
     declaration_lookup -> fuel_config -> environment -> bool -> bool -> bool
@@ -25565,141 +26824,163 @@ let d_push_binding g ty_id ty val_id val0 ds =
     c_context -> cexpr d_act **)
 
 let rec c_dag_infer lookup env nat_ready str_ready budget rec0 fuel ps arena carena checking id g ds =
-  let cid = g.cc_id in
-  (match dis_find checking id cid ds with
-   | Some ty -> Pair ((Accept ty), ds)
-   | None ->
-     let work =
-       match budget with
-       | O ->
-         d_bind (d_pure (c_arena_ref carena id)) (fun ce ->
+  match c_arena_ref carena id with
+  | Accept ce ->
+    let is_cl = c_is_closed_no_fvar ce in
+    let cid = match is_cl with
+              | True -> XH
+              | False -> g.cc_id in
+    (match dis_find checking id cid ds with
+     | Some ty -> Pair ((Accept ty), ds)
+     | None ->
+       let g_eff = match is_cl with
+                   | True -> empty_c_context
+                   | False -> g in
+       let work =
+         match budget with
+         | O ->
            d_lift
              (c_infer_step lookup env nat_ready str_ready rec0 fuel ps
-               checking g ce))
-       | S budget0 ->
-         d_bind (d_pure (c_arena_ref carena id)) (fun ce ->
-           match PositiveMap.find id arena.arena_nodes with
-           | Some d ->
-             (match d with
-              | DApp (f, a) ->
-                d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
-                  d_bind
-                    (c_dag_infer lookup env nat_ready str_ready budget0 rec0
-                      fuel ps arena carena checking f g)
-                    (fun ft ->
-                    d_bind (d_lift (rec0.cm_whnf g ft)) (fun ft0 ->
-                      match ft0 with
-                      | CPi (_, _, _, domain, body) ->
-                        d_bind
-                          (match checking with
-                           | True ->
-                             d_bind
-                               (c_dag_infer lookup env nat_ready str_ready
-                                 budget0 rec0 fuel ps arena carena True a g)
-                               (fun at_ ->
-                               d_bind
-                                 (d_lift
-                                   (cm_app_type_defeq rec0 g ae domain at_))
-                                 (fun ok -> d_pure (require ok TypeMismatch)))
-                           | False -> d_ret Tt)
-                          (fun _ -> d_ret (c_instantiate body ae))
-                      | _ -> d_pure (Reject ExpectedPi))))
-              | DLam (n0, bi, a, b) ->
-                d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
-                  d_bind
-                    (match checking with
-                     | True ->
-                       d_bind
-                         (c_dag_infer lookup env nat_ready str_ready budget0
-                           rec0 fuel ps arena carena True a g)
-                         (fun dt ->
-                         d_bind (d_lift (rec0.cm_whnf g dt)) (fun dt0 ->
-                           match dt0 with
-                           | CBVar (_, _) -> d_pure (Reject ExpectedSort)
-                           | CFVar (_, _) -> d_pure (Reject ExpectedSort)
-                           | CMVar (_, _) -> d_pure (Reject ExpectedSort)
-                           | CSort (_, _) -> d_ret Tt
-                           | _ -> d_pure (Reject ExpectedSort)))
-                     | False -> d_ret Tt)
-                    (fun _ ->
-                    d_bind (d_push_binding g a ae None None) (fun gb ->
-                      d_bind
-                        (c_dag_infer lookup env nat_ready str_ready budget0
-                          rec0 fuel ps arena carena checking b gb)
-                        (fun bt -> d_ret (mk_cpi n0 bi ae bt)))))
-              | DPi (_, _, a, b) ->
-                d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
-                  d_bind
-                    (c_dag_infer lookup env nat_ready str_ready budget0 rec0
-                      fuel ps arena carena checking a g)
-                    (fun dt ->
-                    d_bind (d_lift (rec0.cm_whnf g dt)) (fun dt0 ->
-                      d_bind
-                        (match dt0 with
-                         | CSort (_, u) -> d_ret u
-                         | _ -> d_pure (Reject ExpectedSort))
-                        (fun u ->
-                        d_bind (d_push_binding g a ae None None) (fun gb ->
-                          d_bind
-                            (c_dag_infer lookup env nat_ready str_ready
-                              budget0 rec0 fuel ps arena carena checking b gb)
-                            (fun bt ->
-                            d_bind (d_lift (rec0.cm_whnf gb bt)) (fun bt0 ->
-                              d_bind
-                                (match bt0 with
-                                 | CSort (_, v) -> d_ret v
-                                 | _ -> d_pure (Reject ExpectedSort))
-                                (fun v -> d_ret (mk_csort (LIMax (u, v)))))))))))
-              | DLet (_, a, v, b, _) ->
-                d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
-                  d_bind (d_pure (c_arena_ref carena v)) (fun ve ->
-                    d_bind
-                      (match checking with
-                       | True ->
+               checking g_eff ce)
+         | S budget0 ->
+           (match PositiveMap.find id arena.arena_nodes with
+            | Some d ->
+              (match d with
+               | DApp (f, a) ->
+                 d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
+                   d_bind
+                     (c_dag_infer lookup env nat_ready str_ready budget0 rec0
+                       fuel ps arena carena checking f g_eff)
+                     (fun ft ->
+                     d_bind (d_lift (rec0.cm_whnf g_eff ft)) (fun ft0 ->
+                       match ft0 with
+                       | CPi (_, _, _, domain, body) ->
                          d_bind
-                           (c_dag_infer lookup env nat_ready str_ready
-                             budget0 rec0 fuel ps arena carena True a g)
-                           (fun dt ->
-                           d_bind (d_lift (rec0.cm_whnf g dt)) (fun dt0 ->
-                             d_bind
-                               (match dt0 with
-                                | CBVar (_, _) -> d_pure (Reject ExpectedSort)
-                                | CFVar (_, _) -> d_pure (Reject ExpectedSort)
-                                | CMVar (_, _) -> d_pure (Reject ExpectedSort)
-                                | CSort (_, _) -> d_ret Tt
-                                | _ -> d_pure (Reject ExpectedSort))
-                               (fun _ ->
-                               d_bind
-                                 (c_dag_infer lookup env nat_ready str_ready
-                                   budget0 rec0 fuel ps arena carena True v g)
-                                 (fun vt ->
-                                 d_bind (d_lift (rec0.cm_defeq g vt ae))
-                                   (fun ok ->
-                                   d_pure (require ok TypeMismatch))))))
-                       | False -> d_ret Tt)
-                      (fun _ ->
-                      d_bind (d_push_binding g a ae (Some v) (Some ve))
-                        (fun gb ->
+                           (match checking with
+                            | True ->
+                              d_bind
+                                (c_dag_infer lookup env nat_ready str_ready
+                                  budget0 rec0 fuel ps arena carena True a
+                                  g_eff)
+                                (fun at_ ->
+                                d_bind
+                                  (d_lift
+                                    (cm_app_type_defeq rec0 g_eff ae domain
+                                      at_))
+                                  (fun ok -> d_pure (require ok TypeMismatch)))
+                            | False -> d_ret Tt)
+                           (fun _ ->
+                           d_lift (c_id_op (cm_instantiate_id body ae)))
+                       | _ -> d_pure (Reject ExpectedPi))))
+               | DLam (n0, bi, a, b) ->
+                 d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
+                   d_bind
+                     (match checking with
+                      | True ->
                         d_bind
                           (c_dag_infer lookup env nat_ready str_ready budget0
-                            rec0 fuel ps arena carena checking b gb)
-                          (fun bt -> d_ret (c_instantiate bt ve))))))
-              | DMData a ->
-                c_dag_infer lookup env nat_ready str_ready budget0 rec0 fuel
-                  ps arena carena checking a g
-              | _ ->
-                d_lift
-                  (c_infer_step lookup env nat_ready str_ready rec0 fuel ps
-                    checking g ce))
-           | None ->
-             d_lift
-               (c_infer_step lookup env nat_ready str_ready rec0 fuel ps
-                 checking g ce))
-     in
-     let Pair (res, ds') = work ds in
-     (match res with
-      | Accept ty -> Pair ((Accept ty), (dis_put checking id cid ty ds'))
-      | _ -> Pair (res, ds')))
+                            rec0 fuel ps arena carena True a g_eff)
+                          (fun dt ->
+                          d_bind (d_lift (rec0.cm_whnf g_eff dt)) (fun dt0 ->
+                            match dt0 with
+                            | CBVar (_, _) -> d_pure (Reject ExpectedSort)
+                            | CFVar (_, _) -> d_pure (Reject ExpectedSort)
+                            | CMVar (_, _) -> d_pure (Reject ExpectedSort)
+                            | CSort (_, _) -> d_ret Tt
+                            | _ -> d_pure (Reject ExpectedSort)))
+                      | False -> d_ret Tt)
+                     (fun _ ->
+                     d_bind (d_push_binding g_eff a ae None None) (fun gb ->
+                       d_bind
+                         (c_dag_infer lookup env nat_ready str_ready budget0
+                           rec0 fuel ps arena carena checking b gb)
+                         (fun bt ->
+                         d_lift
+                           (c_id_op (fun nid -> Pair
+                             ((c_tag_dag nid (mk_cpi n0 bi ae bt)),
+                             (Coq_Pos.succ nid))))))))
+               | DPi (_, _, a, b) ->
+                 d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
+                   d_bind
+                     (c_dag_infer lookup env nat_ready str_ready budget0 rec0
+                       fuel ps arena carena checking a g_eff)
+                     (fun dt ->
+                     d_bind (d_lift (rec0.cm_whnf g_eff dt)) (fun dt0 ->
+                       d_bind
+                         (match dt0 with
+                          | CSort (_, u) -> d_ret u
+                          | _ -> d_pure (Reject ExpectedSort))
+                         (fun u ->
+                         d_bind (d_push_binding g_eff a ae None None)
+                           (fun gb ->
+                           d_bind
+                             (c_dag_infer lookup env nat_ready str_ready
+                               budget0 rec0 fuel ps arena carena checking b
+                               gb)
+                             (fun bt ->
+                             d_bind (d_lift (rec0.cm_whnf gb bt)) (fun bt0 ->
+                               d_bind
+                                 (match bt0 with
+                                  | CSort (_, v) -> d_ret v
+                                  | _ -> d_pure (Reject ExpectedSort))
+                                 (fun v -> d_ret (mk_csort (LIMax (u, v)))))))))))
+               | DLet (_, a, v, b, _) ->
+                 d_bind (d_pure (c_arena_ref carena a)) (fun ae ->
+                   d_bind (d_pure (c_arena_ref carena v)) (fun ve ->
+                     d_bind
+                       (match checking with
+                        | True ->
+                          d_bind
+                            (c_dag_infer lookup env nat_ready str_ready
+                              budget0 rec0 fuel ps arena carena True a g_eff)
+                            (fun dt ->
+                            d_bind (d_lift (rec0.cm_whnf g_eff dt))
+                              (fun dt0 ->
+                              d_bind
+                                (match dt0 with
+                                 | CBVar (_, _) ->
+                                   d_pure (Reject ExpectedSort)
+                                 | CFVar (_, _) ->
+                                   d_pure (Reject ExpectedSort)
+                                 | CMVar (_, _) ->
+                                   d_pure (Reject ExpectedSort)
+                                 | CSort (_, _) -> d_ret Tt
+                                 | _ -> d_pure (Reject ExpectedSort))
+                                (fun _ ->
+                                d_bind
+                                  (c_dag_infer lookup env nat_ready str_ready
+                                    budget0 rec0 fuel ps arena carena True v
+                                    g_eff)
+                                  (fun vt ->
+                                  d_bind (d_lift (rec0.cm_defeq g_eff vt ae))
+                                    (fun ok ->
+                                    d_pure (require ok TypeMismatch))))))
+                        | False -> d_ret Tt)
+                       (fun _ ->
+                       d_bind (d_push_binding g_eff a ae (Some v) (Some ve))
+                         (fun gb ->
+                         d_bind
+                           (c_dag_infer lookup env nat_ready str_ready
+                             budget0 rec0 fuel ps arena carena checking b gb)
+                           (fun bt ->
+                           d_lift (c_id_op (cm_instantiate_id bt ve)))))))
+               | DMData a ->
+                 c_dag_infer lookup env nat_ready str_ready budget0 rec0 fuel
+                   ps arena carena checking a g_eff
+               | _ ->
+                 d_lift
+                   (c_infer_step lookup env nat_ready str_ready rec0 fuel ps
+                     checking g_eff ce))
+            | None ->
+              d_lift
+                (c_infer_step lookup env nat_ready str_ready rec0 fuel ps
+                  checking g_eff ce))
+       in
+       let Pair (res, ds') = work ds in
+       (match res with
+        | Accept ty -> Pair ((Accept ty), (dis_put checking id cid ty ds'))
+        | _ -> Pair (res, ds')))
+  | x -> Pair (x, ds)
 
 (** val c_run_dag_infer :
     declaration_lookup -> fuel_config -> environment -> bool -> bool -> bool
@@ -25824,8 +27105,7 @@ let c_input_proposition lookup cfg env nat_ready str_ready bool_ready budget ps 
       (fun reduced ->
       match reduced with
       | CSort (_, u) ->
-        c_bind (c_pure (level_equiv cfg.fc_rec_depth u LZero))
-          (fun is_zero ->
+        c_bind (c_pure (c_is_prop_level cfg.fc_rec_depth u)) (fun is_zero ->
           match is_zero with
           | True -> c_ret Tt
           | False -> c_pure (Reject MalformedDeclaration))
@@ -25841,8 +27121,11 @@ let c_admit_dag_delta lookup cfg env nat_ready str_ready bool_ready kind budget 
   | O -> Decline OutOfFuel
   | S _ ->
     bind (arena_build empty_arena rows) (fun arena ->
-      bind (c_arena_build nat_ready str_ready PositiveMap.empty rows)
-        (fun carena ->
+      bind
+        (c_arena_build_hc nat_ready str_ready PositiveMap.empty rows
+          empty_hc_store)
+        (fun built ->
+        let Pair (carena, hc0) = built in
         bind (scope_ref arena.arena_scope tr) (fun ty ->
           bind (scope_ref arena.arena_scope br) (fun body ->
             bind (c_arena_ref carena tr) (fun ty_c ->
@@ -25920,8 +27203,8 @@ let c_admit_dag_delta lookup cfg env nat_ready str_ready bool_ready kind budget 
                            body.scope_expr); decl_kind_of = DOpaque;
                            decl_hints = HintOpaque })))
               in
-              bind (fst (act empty_checker_state)) (fun d -> Accept (Cons (d,
-                Nil))))))))
+              bind (fst (act (initial_checker_state hc0))) (fun d -> Accept
+                (Cons (d, Nil))))))))
 
 (** val cached_batch_delta :
     fuel_config -> runtime_state -> admission_batch -> environment result **)

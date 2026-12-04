@@ -3,7 +3,7 @@
 
 Verifies:
   1. All required static assets and JSON bundles exist and are non-empty.
-  2. Exact module counts match repository truth (123 Rocq, 141 HOL Light v3).
+  2. Exact module counts match repository truth (126 Rocq, 142 HOL Light v3).
   3. Every source anchor (file, start_line, end_line) in derivation trees,
      blueprint DAG, parity matrix, and theorems_index.json exists on disk
      and lies within [1, line_count].
@@ -96,10 +96,10 @@ def verify_site(site_dir: Path) -> None:
     # 1. Exact module counts
     rocq_n = len(atlas["modules"]["rocq"])
     hol_n = len(atlas["modules"]["hol"])
-    if rocq_n != 123:
-        raise AssertionError(f"Expected 123 Rocq modules, got {rocq_n}")
-    if hol_n != 141:
-        raise AssertionError(f"Expected 141 HOL Light v3 modules, got {hol_n}")
+    if rocq_n != 126:
+        raise AssertionError(f"Expected 126 Rocq modules, got {rocq_n}")
+    if hol_n != 142:
+        raise AssertionError(f"Expected 142 HOL Light v3 modules, got {hol_n}")
 
     # 2. Verify all derivation tree nodes & cross-links
     trees = atlas["derivation_trees"]
