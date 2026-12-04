@@ -31,34 +31,92 @@ Open Scope nat_scope.
 Set Implicit Arguments.
 
 (* ========================================================================= *)
-(* 1. Annotated Runtime Expressions (cexpr) with O(1) Metadata               *)
+(* 1. Exact Multi-Level PositiveMap Tries & Annotated Expressions (cexpr)    *)
 (* ========================================================================= *)
 
-Definition chash_mix (a b : positive) : positive :=
-  pos_xor_trunc 14 (xO a) b.
+Definition pmap2_find {A : Type} (k1 k2 : positive)
+    (m : PositiveMap.t (PositiveMap.t A)) : option A :=
+  match PositiveMap.find k1 m with
+  | None => None
+  | Some inner => PositiveMap.find k2 inner
+  end.
+
+Definition pmap2_add {A : Type} (k1 k2 : positive) (v : A)
+    (m : PositiveMap.t (PositiveMap.t A)) : PositiveMap.t (PositiveMap.t A) :=
+  let inner := match PositiveMap.find k1 m with Some t => t | None => PositiveMap.empty _ end in
+  PositiveMap.add k1 (PositiveMap.add k2 v inner) m.
+
+Definition pmap3_find {A : Type} (k1 k2 k3 : positive)
+    (m : PositiveMap.t (PositiveMap.t (PositiveMap.t A))) : option A :=
+  match PositiveMap.find k1 m with
+  | None => None
+  | Some m2 => pmap2_find k2 k3 m2
+  end.
+
+Definition pmap3_add {A : Type} (k1 k2 k3 : positive) (v : A)
+    (m : PositiveMap.t (PositiveMap.t (PositiveMap.t A)))
+    : PositiveMap.t (PositiveMap.t (PositiveMap.t A)) :=
+  let m2 := match PositiveMap.find k1 m with Some t => t | None => PositiveMap.empty _ end in
+  PositiveMap.add k1 (pmap2_add k2 k3 v m2) m.
 
 Definition pos_of_nat_fast (n : nat) : positive := hash_nat_small n.
 Definition pos_of_N_fast (n : N) : positive := hash_N_fast n.
-Definition hash_name (n : name) : positive := hash_name_bounded 6 n.
+
+Definition pack_ascii4 (c : Ascii.ascii) (acc : positive) : positive :=
+  match c with
+  | Ascii.Ascii b0 b1 b2 b3 _ _ _ _ =>
+      let f (b : bool) (p : positive) := if b then xI p else xO p in
+      f b0 (f b1 (f b2 (f b3 acc)))
+  end.
+
+Definition hash_name (n : name) : positive :=
+  match n with
+  | NameAnon => 1%positive
+  | NameNum p k =>
+      let h := N.succ_pos k in
+      match p with
+      | NameStr _ (String c1 _) => pack_ascii4 c1 h
+      | _ => h
+      end
+  | NameStr p s =>
+      let p_bit := match p with
+        | NameStr _ (String c0 _) => pack_ascii4 c0 1%positive
+        | NameNum _ k => N.succ_pos k
+        | _ => 1%positive
+        end in
+      match s with
+      | EmptyString => p_bit
+      | String c1 EmptyString => pack_ascii4 c1 p_bit
+      | String c1 (String c2 EmptyString) => pack_ascii4 c1 (pack_ascii4 c2 p_bit)
+      | String c1 (String c2 (String c3 _)) => pack_ascii4 c1 (pack_ascii4 c2 (pack_ascii4 c3 p_bit))
+      end
+  end.
+
 Definition hash_level (u : level) : positive := hash_level_bounded 4 u.
 Definition hash_levels (us : list level) : positive := hash_levels_bounded 3 us 1%positive.
 Definition hash_string (s : string) : positive := hash_string_bounded 12 s 1%positive.
+
+Fixpoint c_level_has_param (u : level) : bool :=
+  match u with
+  | LZero | LMVar _ => false
+  | LParam _ => true
+  | LSucc a => c_level_has_param a
+  | LMax a b | LIMax a b => c_level_has_param a || c_level_has_param b
+  end.
+
+Fixpoint c_levels_have_param (us : list level) : bool :=
+  match us with
+  | [] => false
+  | u :: rest => c_level_has_param u || c_levels_have_param rest
+  end.
 
 Record cmeta : Type := {
   cm_lbr  : nat;
   cm_hfv  : bool;
   cm_supp : bool;
+  cm_hlp  : bool;
   cm_dag  : option positive
 }.
-
-Definition cmeta_closed_supp : cmeta :=
-  {| cm_lbr := 0; cm_hfv := false; cm_supp := true; cm_dag := None |}.
-
-Definition cmeta_closed_unsupp : cmeta :=
-  {| cm_lbr := 0; cm_hfv := false; cm_supp := false; cm_dag := None |}.
-
-Definition cmeta_fvar : cmeta :=
-  {| cm_lbr := 0; cm_hfv := true; cm_supp := true; cm_dag := None |}.
 
 Inductive cexpr : Type :=
 | CBVar  : cmeta -> nat -> cexpr
@@ -84,53 +142,16 @@ Definition c_meta (e : cexpr) : cmeta :=
 Definition ce_lbr  (e : cexpr) : nat      := cm_lbr  (c_meta e).
 Definition ce_hfv  (e : cexpr) : bool     := cm_hfv  (c_meta e).
 Definition ce_supp (e : cexpr) : bool     := cm_supp (c_meta e).
+Definition ce_hlp  (e : cexpr) : bool     := cm_hlp  (c_meta e).
 Definition ce_dag  (e : cexpr) : option positive := cm_dag (c_meta e).
 
-Fixpoint c_hash_expr_bounded (depth : nat) (e : cexpr) : positive :=
-  match depth with
-  | 0 =>
-      match e with
-      | CBVar _ i => chash_mix 3%positive (pos_of_nat_fast i)
-      | CFVar _ n => chash_mix 5%positive (hash_name n)
-      | CMVar _ n => chash_mix 7%positive (hash_name n)
-      | CSort _ _ => 11%positive
-      | CConst _ n _ => chash_mix 13%positive (hash_name n)
-      | CApp _ _ _ => 17%positive
-      | CLam _ _ _ _ _ => 19%positive
-      | CPi _ _ _ _ _ => 23%positive
-      | CLet _ _ _ _ _ _ => 29%positive
-      | CProj _ n i _ => chash_mix 31%positive (chash_mix (hash_name n) (pos_of_nat_fast i))
-      | CMData _ _ => 37%positive
-      | CLit _ (LitNat n) => chash_mix 41%positive (pos_of_N_fast n)
-      | CLit _ (LitString s) => chash_mix 43%positive (hash_string s)
-      end
-  | S d =>
-      match e with
-      | CBVar _ i => chash_mix 3%positive (pos_of_nat_fast i)
-      | CFVar _ n => chash_mix 5%positive (hash_name n)
-      | CMVar _ n => chash_mix 7%positive (hash_name n)
-      | CSort _ u => chash_mix 11%positive (hash_level u)
-      | CConst _ n us => chash_mix 13%positive (chash_mix (hash_name n) (hash_levels us))
-      | CApp _ f a => chash_mix 17%positive (chash_mix (c_hash_expr_bounded d f) (c_hash_expr_bounded d a))
-      | CLam _ _ _ dom b => chash_mix 19%positive (chash_mix (c_hash_expr_bounded d dom) (c_hash_expr_bounded d b))
-      | CPi _ _ _ dom b => chash_mix 23%positive (chash_mix (c_hash_expr_bounded d dom) (c_hash_expr_bounded d b))
-      | CLet _ _ t v b _ =>
-          chash_mix 29%positive
-            (chash_mix (c_hash_expr_bounded d t) (chash_mix (c_hash_expr_bounded d v) (c_hash_expr_bounded d b)))
-      | CProj _ n i a =>
-          chash_mix 31%positive (chash_mix (hash_name n) (chash_mix (pos_of_nat_fast i) (c_hash_expr_bounded d a)))
-      | CMData _ a => chash_mix 37%positive (c_hash_expr_bounded d a)
-      | CLit _ (LitNat n) => chash_mix 41%positive (pos_of_N_fast n)
-      | CLit _ (LitString s) => chash_mix 43%positive (hash_string s)
-      end
-  end.
-
-Definition ce_hash (e : cexpr) : positive := c_hash_expr_bounded 3 e.
+Definition c_is_closed_no_fvar (e : cexpr) : bool :=
+  negb (ce_hfv e) && Nat.eqb (ce_lbr e) 0.
 
 Definition c_tag_dag (id : positive) (e : cexpr) : cexpr :=
   let m := c_meta e in
   let m' := {| cm_lbr := cm_lbr m; cm_hfv := cm_hfv m;
-               cm_supp := cm_supp m; cm_dag := Some id |} in
+               cm_supp := cm_supp m; cm_hlp := cm_hlp m; cm_dag := Some id |} in
   match e with
   | CBVar _ i => CBVar m' i
   | CFVar _ n => CFVar m' n
@@ -146,62 +167,70 @@ Definition c_tag_dag (id : positive) (e : cexpr) : cexpr :=
   | CLit _ l => CLit m' l
   end.
 
-Definition mk_cmeta (lbr : nat) (hfv supp : bool) : cmeta :=
-  match lbr, hfv, supp with
-  | 0, false, true => cmeta_closed_supp
-  | 0, false, false => cmeta_closed_unsupp
-  | 0, true, true => cmeta_fvar
-  | _, _, _ => {| cm_lbr := lbr; cm_hfv := hfv; cm_supp := supp; cm_dag := None |}
-  end.
+Definition mk_cmeta (lbr : nat) (hfv supp hlp : bool) : cmeta :=
+  {| cm_lbr := lbr; cm_hfv := hfv; cm_supp := supp; cm_hlp := hlp; cm_dag := None |}.
 
 Definition mk_cbvar (i : nat) : cexpr :=
-  CBVar {| cm_lbr := S i; cm_hfv := false; cm_supp := true; cm_dag := None |} i.
+  CBVar (mk_cmeta (S i) false true false) i.
 
-Definition mk_cfvar (n : name) : cexpr := CFVar cmeta_fvar n.
-Definition mk_cmvar (n : name) : cexpr := CMVar cmeta_closed_supp n.
-Definition mk_csort (u : level) : cexpr := CSort cmeta_closed_supp u.
-Definition mk_cconst (n : name) (us : list level) : cexpr := CConst cmeta_closed_supp n us.
+Definition mk_cfvar (n : name) : cexpr :=
+  CFVar (mk_cmeta 0 true true false) n.
+
+Definition mk_cmvar (n : name) : cexpr :=
+  CMVar (mk_cmeta 0 false true false) n.
+
+Definition mk_csort (u : level) : cexpr :=
+  CSort (mk_cmeta 0 false true (c_level_has_param u)) u.
+
+Definition mk_cconst (n : name) (us : list level) : cexpr :=
+  CConst (mk_cmeta 0 false true (c_levels_have_param us)) n us.
 
 Definition mk_capp (f a : cexpr) : cexpr :=
   let mf := c_meta f in let ma := c_meta a in
   CApp (mk_cmeta (Nat.max (cm_lbr mf) (cm_lbr ma))
                  (cm_hfv mf || cm_hfv ma)
-                 (cm_supp mf && cm_supp ma)) f a.
+                 (cm_supp mf && cm_supp ma)
+                 (cm_hlp mf || cm_hlp ma)) f a.
 
 Definition mk_clam (n : name) (bi : binder_info) (d b : cexpr) : cexpr :=
   let md := c_meta d in let mb := c_meta b in
   CLam (mk_cmeta (Nat.max (cm_lbr md) (Nat.pred (cm_lbr mb)))
                  (cm_hfv md || cm_hfv mb)
-                 (cm_supp md && cm_supp mb)) n bi d b.
+                 (cm_supp md && cm_supp mb)
+                 (cm_hlp md || cm_hlp mb)) n bi d b.
 
 Definition mk_cpi (n : name) (bi : binder_info) (d b : cexpr) : cexpr :=
   let md := c_meta d in let mb := c_meta b in
   CPi (mk_cmeta (Nat.max (cm_lbr md) (Nat.pred (cm_lbr mb)))
                 (cm_hfv md || cm_hfv mb)
-                (cm_supp md && cm_supp mb)) n bi d b.
+                (cm_supp md && cm_supp mb)
+                (cm_hlp md || cm_hlp mb)) n bi d b.
 
 Definition mk_clet (n : name) (t v b : cexpr) (nd : bool) : cexpr :=
   let mt := c_meta t in let mv := c_meta v in let mb := c_meta b in
   CLet (mk_cmeta (Nat.max (Nat.max (cm_lbr mt) (cm_lbr mv)) (Nat.pred (cm_lbr mb)))
                  (cm_hfv mt || cm_hfv mv || cm_hfv mb)
-                 (cm_supp mt && cm_supp mv && cm_supp mb)) n t v b nd.
+                 (cm_supp mt && cm_supp mv && cm_supp mb)
+                 (cm_hlp mt || cm_hlp mv || cm_hlp mb))
+       n t v b nd.
 
 Definition mk_cproj (n : name) (i : nat) (a : cexpr) : cexpr :=
   let ma := c_meta a in
-  CProj (mk_cmeta (cm_lbr ma) (cm_hfv ma) (cm_supp ma)) n i a.
+  CProj (mk_cmeta (cm_lbr ma) (cm_hfv ma) (cm_supp ma) (cm_hlp ma)) n i a.
 
 Definition mk_cmdata (a : cexpr) : cexpr :=
   let ma := c_meta a in
-  CMData (mk_cmeta (cm_lbr ma) (cm_hfv ma) (cm_supp ma)) a.
+  CMData (mk_cmeta (cm_lbr ma) (cm_hfv ma) (cm_supp ma) (cm_hlp ma)) a.
 
 Definition mk_clit (nat_ready str_ready : bool) (l : literal) : cexpr :=
   let supp := match l with
               | LitNat _ => nat_ready
               | LitString s => str_ready && match core_utf8 s with Some _ => true | None => false end
               end in
-  CLit (if supp then cmeta_closed_supp else cmeta_closed_unsupp) l.
+  CLit (mk_cmeta 0 false supp false) l.
 
-Definition mk_cnat (n : N) : cexpr := CLit cmeta_closed_supp (LitNat n).
+Definition mk_cnat (n : N) : cexpr :=
+  CLit (mk_cmeta 0 false true false) (LitNat n).
 
 Fixpoint c_erase (e : cexpr) : expr :=
   match e with
@@ -375,7 +404,467 @@ Definition c_dag_same (t s : cexpr) : bool :=
   | _, _ => false
   end.
 
-(* Fast alpha-equality with O(1) DAG identity hit & O(1) hash miss *)
+(* Zero-hc_store DAG-memoized lift / subst / subst_many / subst_levels *)
+Definition c_dmemo2 := PositiveMap.t (PositiveMap.t cexpr).
+Definition c_lmemo  := PositiveMap.t cexpr.
+
+Fixpoint cm_lift_go (amount cutoff : nat) (ck : positive) (e : cexpr) (memo : c_dmemo2) (nid : positive)
+    : cexpr * c_dmemo2 * positive :=
+  if ce_lbr e <=? cutoff then (e, memo, nid)
+  else
+    match e with
+    | CBVar _ i => if cutoff <=? i then (mk_cbvar (amount + i), memo, nid) else (e, memo, nid)
+    | CFVar _ _ | CMVar _ _ | CSort _ _ | CConst _ _ _ | CLit _ _ => (e, memo, nid)
+    | _ =>
+        match ce_dag e with
+        | Some eid =>
+            match pmap2_find ck eid memo with
+            | Some v => (v, memo, nid)
+            | None =>
+                let '(r, m', nid') :=
+                  match e with
+                  | CApp _ f a =>
+                      let '(f', m1, n1) := cm_lift_go amount cutoff ck f memo nid in
+                      let '(a', m2, n2) := cm_lift_go amount cutoff ck a m1 n1 in
+                      if c_dag_same f' f && c_dag_same a' a then (e, m2, n2)
+                      else (c_tag_dag n2 (mk_capp f' a'), m2, Pos.succ n2)
+                  | CLam _ n bi d b =>
+                      let '(d', m1, n1) := cm_lift_go amount cutoff ck d memo nid in
+                      let '(b', m2, n2) := cm_lift_go amount (S cutoff) (Pos.succ ck) b m1 n1 in
+                      if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+                      else (c_tag_dag n2 (mk_clam n bi d' b'), m2, Pos.succ n2)
+                  | CPi _ n bi d b =>
+                      let '(d', m1, n1) := cm_lift_go amount cutoff ck d memo nid in
+                      let '(b', m2, n2) := cm_lift_go amount (S cutoff) (Pos.succ ck) b m1 n1 in
+                      if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+                      else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, Pos.succ n2)
+                  | CLet _ n t v b nd =>
+                      let '(t', m1, n1) := cm_lift_go amount cutoff ck t memo nid in
+                      let '(v', m2, n2) := cm_lift_go amount cutoff ck v m1 n1 in
+                      let '(b', m3, n3) := cm_lift_go amount (S cutoff) (Pos.succ ck) b m2 n2 in
+                      if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, n3)
+                      else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, Pos.succ n3)
+                  | CProj _ n i a =>
+                      let '(a', m1, n1) := cm_lift_go amount cutoff ck a memo nid in
+                      if c_dag_same a' a then (e, m1, n1)
+                      else (c_tag_dag n1 (mk_cproj n i a'), m1, Pos.succ n1)
+                  | CMData _ a =>
+                      let '(a', m1, n1) := cm_lift_go amount cutoff ck a memo nid in
+                      if c_dag_same a' a then (e, m1, n1)
+                      else (c_tag_dag n1 (mk_cmdata a'), m1, Pos.succ n1)
+                  | _ => (e, memo, nid)
+                  end in
+                (r, pmap2_add ck eid r m', nid')
+            end
+        | None =>
+            match e with
+            | CApp _ f a =>
+                let '(f', m1, n1) := cm_lift_go amount cutoff ck f memo nid in
+                let '(a', m2, n2) := cm_lift_go amount cutoff ck a m1 n1 in
+                if c_dag_same f' f && c_dag_same a' a then (e, m2, n2)
+                else (c_tag_dag n2 (mk_capp f' a'), m2, Pos.succ n2)
+            | CLam _ n bi d b =>
+                let '(d', m1, n1) := cm_lift_go amount cutoff ck d memo nid in
+                let '(b', m2, n2) := cm_lift_go amount (S cutoff) (Pos.succ ck) b m1 n1 in
+                if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+                else (c_tag_dag n2 (mk_clam n bi d' b'), m2, Pos.succ n2)
+            | CPi _ n bi d b =>
+                let '(d', m1, n1) := cm_lift_go amount cutoff ck d memo nid in
+                let '(b', m2, n2) := cm_lift_go amount (S cutoff) (Pos.succ ck) b m1 n1 in
+                if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+                else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, Pos.succ n2)
+            | CLet _ n t v b nd =>
+                let '(t', m1, n1) := cm_lift_go amount cutoff ck t memo nid in
+                let '(v', m2, n2) := cm_lift_go amount cutoff ck v m1 n1 in
+                let '(b', m3, n3) := cm_lift_go amount (S cutoff) (Pos.succ ck) b m2 n2 in
+                if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, n3)
+                else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, Pos.succ n3)
+            | CProj _ n i a =>
+                let '(a', m1, n1) := cm_lift_go amount cutoff ck a memo nid in
+                if c_dag_same a' a then (e, m1, n1)
+                else (c_tag_dag n1 (mk_cproj n i a'), m1, Pos.succ n1)
+            | CMData _ a =>
+                let '(a', m1, n1) := cm_lift_go amount cutoff ck a memo nid in
+                if c_dag_same a' a then (e, m1, n1)
+                else (c_tag_dag n1 (mk_cmdata a'), m1, Pos.succ n1)
+            | _ => (e, memo, nid)
+            end
+        end
+    end.
+
+Definition cm_lift_id (amount cutoff : nat) (e : cexpr) (nid : positive) : cexpr * positive :=
+  match amount with
+  | 0 => (e, nid)
+  | S _ =>
+      if ce_lbr e <=? cutoff then (e, nid)
+      else let '(r, _, nid') :=
+        cm_lift_go amount cutoff (Pos.of_succ_nat cutoff) e (PositiveMap.empty _) nid in (r, nid')
+  end.
+
+Fixpoint cm_subst_go (index : nat) (ik : positive) (value e : cexpr)
+    (memo : c_dmemo2) (lmemo : c_lmemo) (nid : positive)
+    : cexpr * c_dmemo2 * c_lmemo * positive :=
+  if ce_lbr e <=? index then (e, memo, lmemo, nid)
+  else
+    match e with
+    | CBVar _ i =>
+        if Nat.eqb i index then
+          match index with
+          | 0 => (value, memo, lmemo, nid)
+          | S _ =>
+              if Nat.eqb (ce_lbr value) 0 then (value, memo, lmemo, nid)
+              else
+                match PositiveMap.find ik lmemo with
+                | Some v' => (v', memo, lmemo, nid)
+                | None =>
+                    let '(v', nid') := cm_lift_id index 0 value nid in
+                    (v', memo, PositiveMap.add ik v' lmemo, nid')
+                end
+          end
+        else if index <? i then (mk_cbvar (Nat.pred i), memo, lmemo, nid)
+        else (e, memo, lmemo, nid)
+    | CFVar _ _ | CMVar _ _ | CSort _ _ | CConst _ _ _ | CLit _ _ => (e, memo, lmemo, nid)
+    | _ =>
+        match ce_dag e with
+        | Some eid =>
+            match pmap2_find ik eid memo with
+            | Some v => (v, memo, lmemo, nid)
+            | None =>
+                let '(r, m', l', nid') :=
+                  match e with
+                  | CApp _ f a =>
+                      let '(f', m1, l1, n1) := cm_subst_go index ik value f memo lmemo nid in
+                      let '(a', m2, l2, n2) := cm_subst_go index ik value a m1 l1 n1 in
+                      if c_dag_same f' f && c_dag_same a' a then (e, m2, l2, n2)
+                      else (c_tag_dag n2 (mk_capp f' a'), m2, l2, Pos.succ n2)
+                  | CLam _ n bi d b =>
+                      let '(d', m1, l1, n1) := cm_subst_go index ik value d memo lmemo nid in
+                      let '(b', m2, l2, n2) := cm_subst_go (S index) (Pos.succ ik) value b m1 l1 n1 in
+                      if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                      else (c_tag_dag n2 (mk_clam n bi d' b'), m2, l2, Pos.succ n2)
+                  | CPi _ n bi d b =>
+                      let '(d', m1, l1, n1) := cm_subst_go index ik value d memo lmemo nid in
+                      let '(b', m2, l2, n2) := cm_subst_go (S index) (Pos.succ ik) value b m1 l1 n1 in
+                      if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                      else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, l2, Pos.succ n2)
+                  | CLet _ n t v b nd =>
+                      let '(t', m1, l1, n1) := cm_subst_go index ik value t memo lmemo nid in
+                      let '(v', m2, l2, n2) := cm_subst_go index ik value v m1 l1 n1 in
+                      let '(b', m3, l3, n3) := cm_subst_go (S index) (Pos.succ ik) value b m2 l2 n2 in
+                      if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, l3, n3)
+                      else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, l3, Pos.succ n3)
+                  | CProj _ n i a =>
+                      let '(a', m1, l1, n1) := cm_subst_go index ik value a memo lmemo nid in
+                      if c_dag_same a' a then (e, m1, l1, n1)
+                      else (c_tag_dag n1 (mk_cproj n i a'), m1, l1, Pos.succ n1)
+                  | CMData _ a =>
+                      let '(a', m1, l1, n1) := cm_subst_go index ik value a memo lmemo nid in
+                      if c_dag_same a' a then (e, m1, l1, n1)
+                      else (c_tag_dag n1 (mk_cmdata a'), m1, l1, Pos.succ n1)
+                  | _ => (e, memo, lmemo, nid)
+                  end in
+                (r, pmap2_add ik eid r m', l', nid')
+            end
+        | None =>
+            match e with
+            | CApp _ f a =>
+                let '(f', m1, l1, n1) := cm_subst_go index ik value f memo lmemo nid in
+                let '(a', m2, l2, n2) := cm_subst_go index ik value a m1 l1 n1 in
+                if c_dag_same f' f && c_dag_same a' a then (e, m2, l2, n2)
+                else (c_tag_dag n2 (mk_capp f' a'), m2, l2, Pos.succ n2)
+            | CLam _ n bi d b =>
+                let '(d', m1, l1, n1) := cm_subst_go index ik value d memo lmemo nid in
+                let '(b', m2, l2, n2) := cm_subst_go (S index) (Pos.succ ik) value b m1 l1 n1 in
+                if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                else (c_tag_dag n2 (mk_clam n bi d' b'), m2, l2, Pos.succ n2)
+            | CPi _ n bi d b =>
+                let '(d', m1, l1, n1) := cm_subst_go index ik value d memo lmemo nid in
+                let '(b', m2, l2, n2) := cm_subst_go (S index) (Pos.succ ik) value b m1 l1 n1 in
+                if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, l2, Pos.succ n2)
+            | CLet _ n t v b nd =>
+                let '(t', m1, l1, n1) := cm_subst_go index ik value t memo lmemo nid in
+                let '(v', m2, l2, n2) := cm_subst_go index ik value v m1 l1 n1 in
+                let '(b', m3, l3, n3) := cm_subst_go (S index) (Pos.succ ik) value b m2 l2 n2 in
+                if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, l3, n3)
+                else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, l3, Pos.succ n3)
+            | CProj _ n i a =>
+                let '(a', m1, l1, n1) := cm_subst_go index ik value a memo lmemo nid in
+                if c_dag_same a' a then (e, m1, l1, n1)
+                else (c_tag_dag n1 (mk_cproj n i a'), m1, l1, Pos.succ n1)
+            | CMData _ a =>
+                let '(a', m1, l1, n1) := cm_subst_go index ik value a memo lmemo nid in
+                if c_dag_same a' a then (e, m1, l1, n1)
+                else (c_tag_dag n1 (mk_cmdata a'), m1, l1, Pos.succ n1)
+            | _ => (e, memo, lmemo, nid)
+            end
+        end
+    end.
+
+Definition cm_subst_id (index : nat) (value e : cexpr) (nid : positive) : cexpr * positive :=
+  if ce_lbr e <=? index then (e, nid)
+  else
+    let '(r, _, _, nid') :=
+      cm_subst_go index (Pos.of_succ_nat index) value e
+        (PositiveMap.empty _) (PositiveMap.empty _) nid in
+    (r, nid').
+
+Definition cm_instantiate_id (body value : cexpr) (nid : positive) : cexpr * positive :=
+  cm_subst_id 0 value body nid.
+
+Fixpoint cm_subst_many_go (index : nat) (ik : positive) (nvals : nat) (values : list cexpr)
+    (e : cexpr) (memo : c_dmemo2) (lmemo : c_dmemo2) (nid : positive)
+    : cexpr * c_dmemo2 * c_dmemo2 * positive :=
+  if ce_lbr e <=? index then (e, memo, lmemo, nid)
+  else
+    match e with
+    | CBVar _ i =>
+        if i <? index then (e, memo, lmemo, nid)
+        else
+          let pos := i - index in
+          match nth_error values pos with
+          | Some value =>
+              match index with
+              | 0 => (value, memo, lmemo, nid)
+              | S _ =>
+                  if Nat.eqb (ce_lbr value) 0 then (value, memo, lmemo, nid)
+                  else
+                    let pk := Pos.of_succ_nat pos in
+                    match pmap2_find ik pk lmemo with
+                    | Some v' => (v', memo, lmemo, nid)
+                    | None =>
+                        let '(v', nid') := cm_lift_id index 0 value nid in
+                        (v', memo, pmap2_add ik pk v' lmemo, nid')
+                    end
+              end
+          | None => (mk_cbvar (i - nvals), memo, lmemo, nid)
+          end
+    | CFVar _ _ | CMVar _ _ | CSort _ _ | CConst _ _ _ | CLit _ _ => (e, memo, lmemo, nid)
+    | _ =>
+        match ce_dag e with
+        | Some eid =>
+            match pmap2_find ik eid memo with
+            | Some v => (v, memo, lmemo, nid)
+            | None =>
+                let '(r, m', l', nid') :=
+                  match e with
+                  | CApp _ f a =>
+                      let '(f', m1, l1, n1) := cm_subst_many_go index ik nvals values f memo lmemo nid in
+                      let '(a', m2, l2, n2) := cm_subst_many_go index ik nvals values a m1 l1 n1 in
+                      if c_dag_same f' f && c_dag_same a' a then (e, m2, l2, n2)
+                      else (c_tag_dag n2 (mk_capp f' a'), m2, l2, Pos.succ n2)
+                  | CLam _ n bi d b =>
+                      let '(d', m1, l1, n1) := cm_subst_many_go index ik nvals values d memo lmemo nid in
+                      let '(b', m2, l2, n2) := cm_subst_many_go (S index) (Pos.succ ik) nvals values b m1 l1 n1 in
+                      if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                      else (c_tag_dag n2 (mk_clam n bi d' b'), m2, l2, Pos.succ n2)
+                  | CPi _ n bi d b =>
+                      let '(d', m1, l1, n1) := cm_subst_many_go index ik nvals values d memo lmemo nid in
+                      let '(b', m2, l2, n2) := cm_subst_many_go (S index) (Pos.succ ik) nvals values b m1 l1 n1 in
+                      if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                      else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, l2, Pos.succ n2)
+                  | CLet _ n t v b nd =>
+                      let '(t', m1, l1, n1) := cm_subst_many_go index ik nvals values t memo lmemo nid in
+                      let '(v', m2, l2, n2) := cm_subst_many_go index ik nvals values v m1 l1 n1 in
+                      let '(b', m3, l3, n3) := cm_subst_many_go (S index) (Pos.succ ik) nvals values b m2 l2 n2 in
+                      if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, l3, n3)
+                      else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, l3, Pos.succ n3)
+                  | CProj _ n i a =>
+                      let '(a', m1, l1, n1) := cm_subst_many_go index ik nvals values a memo lmemo nid in
+                      if c_dag_same a' a then (e, m1, l1, n1)
+                      else (c_tag_dag n1 (mk_cproj n i a'), m1, l1, Pos.succ n1)
+                  | CMData _ a =>
+                      let '(a', m1, l1, n1) := cm_subst_many_go index ik nvals values a memo lmemo nid in
+                      if c_dag_same a' a then (e, m1, l1, n1)
+                      else (c_tag_dag n1 (mk_cmdata a'), m1, l1, Pos.succ n1)
+                  | _ => (e, memo, lmemo, nid)
+                  end in
+                (r, pmap2_add ik eid r m', l', nid')
+            end
+        | None =>
+            match e with
+            | CApp _ f a =>
+                let '(f', m1, l1, n1) := cm_subst_many_go index ik nvals values f memo lmemo nid in
+                let '(a', m2, l2, n2) := cm_subst_many_go index ik nvals values a m1 l1 n1 in
+                if c_dag_same f' f && c_dag_same a' a then (e, m2, l2, n2)
+                else (c_tag_dag n2 (mk_capp f' a'), m2, l2, Pos.succ n2)
+            | CLam _ n bi d b =>
+                let '(d', m1, l1, n1) := cm_subst_many_go index ik nvals values d memo lmemo nid in
+                let '(b', m2, l2, n2) := cm_subst_many_go (S index) (Pos.succ ik) nvals values b m1 l1 n1 in
+                if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                else (c_tag_dag n2 (mk_clam n bi d' b'), m2, l2, Pos.succ n2)
+            | CPi _ n bi d b =>
+                let '(d', m1, l1, n1) := cm_subst_many_go index ik nvals values d memo lmemo nid in
+                let '(b', m2, l2, n2) := cm_subst_many_go (S index) (Pos.succ ik) nvals values b m1 l1 n1 in
+                if c_dag_same d' d && c_dag_same b' b then (e, m2, l2, n2)
+                else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, l2, Pos.succ n2)
+            | CLet _ n t v b nd =>
+                let '(t', m1, l1, n1) := cm_subst_many_go index ik nvals values t memo lmemo nid in
+                let '(v', m2, l2, n2) := cm_subst_many_go index ik nvals values v m1 l1 n1 in
+                let '(b', m3, l3, n3) := cm_subst_many_go (S index) (Pos.succ ik) nvals values b m2 l2 n2 in
+                if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, l3, n3)
+                else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, l3, Pos.succ n3)
+            | CProj _ n i a =>
+                let '(a', m1, l1, n1) := cm_subst_many_go index ik nvals values a memo lmemo nid in
+                if c_dag_same a' a then (e, m1, l1, n1)
+                else (c_tag_dag n1 (mk_cproj n i a'), m1, l1, Pos.succ n1)
+            | CMData _ a =>
+                let '(a', m1, l1, n1) := cm_subst_many_go index ik nvals values a memo lmemo nid in
+                if c_dag_same a' a then (e, m1, l1, n1)
+                else (c_tag_dag n1 (mk_cmdata a'), m1, l1, Pos.succ n1)
+            | _ => (e, memo, lmemo, nid)
+            end
+        end
+    end.
+
+Definition cm_subst_many_id (index : nat) (values : list cexpr) (e : cexpr) (nid : positive)
+    : cexpr * positive :=
+  match values with
+  | [] => (e, nid)
+  | [v] => cm_subst_id index v e nid
+  | _ =>
+      if ce_lbr e <=? index then (e, nid)
+      else let '(r, _, _, nid') :=
+        cm_subst_many_go index (Pos.of_succ_nat index) (List.length values) values e
+          (PositiveMap.empty _) (PositiveMap.empty _) nid in (r, nid')
+  end.
+
+Definition cm_instantiate_many_id (body : cexpr) (values : list cexpr) (nid : positive)
+    : cexpr * positive :=
+  cm_subst_many_id 0 values body nid.
+
+Fixpoint cm_subst_levels_go (ps : list name) (us : list level) (e : cexpr)
+    (memo : PositiveMap.t cexpr) (nid : positive) : cexpr * PositiveMap.t cexpr * positive :=
+  if negb (ce_hlp e) then (e, memo, nid)
+  else
+  match e with
+  | CSort _ u =>
+      let u' := subst_level ps us u in
+      if level_eqb u' u then (e, memo, nid) else (mk_csort u', memo, nid)
+  | CConst _ n ls =>
+      match ls with
+      | [] => (e, memo, nid)
+      | _ =>
+          let ls' := map (subst_level ps us) ls in
+          if list_eqb level_eqb ls' ls then (e, memo, nid) else (mk_cconst n ls', memo, nid)
+      end
+  | CBVar _ _ | CFVar _ _ | CMVar _ _ | CLit _ _ => (e, memo, nid)
+  | _ =>
+      match ce_dag e with
+      | Some eid =>
+          match PositiveMap.find eid memo with
+          | Some v => (v, memo, nid)
+          | None =>
+              let '(r, m', nid') :=
+                match e with
+                | CApp _ f a =>
+                    let '(f', m1, n1) := cm_subst_levels_go ps us f memo nid in
+                    let '(a', m2, n2) := cm_subst_levels_go ps us a m1 n1 in
+                    if c_dag_same f' f && c_dag_same a' a then (e, m2, n2)
+                    else (c_tag_dag n2 (mk_capp f' a'), m2, Pos.succ n2)
+                | CLam _ n bi d b =>
+                    let '(d', m1, n1) := cm_subst_levels_go ps us d memo nid in
+                    let '(b', m2, n2) := cm_subst_levels_go ps us b m1 n1 in
+                    if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+                    else (c_tag_dag n2 (mk_clam n bi d' b'), m2, Pos.succ n2)
+                | CPi _ n bi d b =>
+                    let '(d', m1, n1) := cm_subst_levels_go ps us d memo nid in
+                    let '(b', m2, n2) := cm_subst_levels_go ps us b m1 n1 in
+                    if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+                    else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, Pos.succ n2)
+                | CLet _ n t v b nd =>
+                    let '(t', m1, n1) := cm_subst_levels_go ps us t memo nid in
+                    let '(v', m2, n2) := cm_subst_levels_go ps us v m1 n1 in
+                    let '(b', m3, n3) := cm_subst_levels_go ps us b m2 n2 in
+                    if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, n3)
+                    else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, Pos.succ n3)
+                | CProj _ n i a =>
+                    let '(a', m1, n1) := cm_subst_levels_go ps us a memo nid in
+                    if c_dag_same a' a then (e, m1, n1)
+                    else (c_tag_dag n1 (mk_cproj n i a'), m1, Pos.succ n1)
+                | CMData _ a =>
+                    let '(a', m1, n1) := cm_subst_levels_go ps us a memo nid in
+                    if c_dag_same a' a then (e, m1, n1)
+                    else (c_tag_dag n1 (mk_cmdata a'), m1, Pos.succ n1)
+                | _ => (e, memo, nid)
+                end in
+              (r, PositiveMap.add eid r m', nid')
+          end
+      | None =>
+          match e with
+          | CApp _ f a =>
+              let '(f', m1, n1) := cm_subst_levels_go ps us f memo nid in
+              let '(a', m2, n2) := cm_subst_levels_go ps us a m1 n1 in
+              if c_dag_same f' f && c_dag_same a' a then (e, m2, n2)
+              else (c_tag_dag n2 (mk_capp f' a'), m2, Pos.succ n2)
+          | CLam _ n bi d b =>
+              let '(d', m1, n1) := cm_subst_levels_go ps us d memo nid in
+              let '(b', m2, n2) := cm_subst_levels_go ps us b m1 n1 in
+              if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+              else (c_tag_dag n2 (mk_clam n bi d' b'), m2, Pos.succ n2)
+          | CPi _ n bi d b =>
+              let '(d', m1, n1) := cm_subst_levels_go ps us d memo nid in
+              let '(b', m2, n2) := cm_subst_levels_go ps us b m1 n1 in
+              if c_dag_same d' d && c_dag_same b' b then (e, m2, n2)
+              else (c_tag_dag n2 (mk_cpi n bi d' b'), m2, Pos.succ n2)
+          | CLet _ n t v b nd =>
+              let '(t', m1, n1) := cm_subst_levels_go ps us t memo nid in
+              let '(v', m2, n2) := cm_subst_levels_go ps us v m1 n1 in
+              let '(b', m3, n3) := cm_subst_levels_go ps us b m2 n2 in
+              if c_dag_same t' t && c_dag_same v' v && c_dag_same b' b then (e, m3, n3)
+              else (c_tag_dag n3 (mk_clet n t' v' b' nd), m3, Pos.succ n3)
+          | CProj _ n i a =>
+              let '(a', m1, n1) := cm_subst_levels_go ps us a memo nid in
+              if c_dag_same a' a then (e, m1, n1)
+              else (c_tag_dag n1 (mk_cproj n i a'), m1, Pos.succ n1)
+          | CMData _ a =>
+              let '(a', m1, n1) := cm_subst_levels_go ps us a memo nid in
+              if c_dag_same a' a then (e, m1, n1)
+              else (c_tag_dag n1 (mk_cmdata a'), m1, Pos.succ n1)
+          | _ => (e, memo, nid)
+          end
+      end
+  end.
+
+Fixpoint c_levels_are_params (ps : list name) (us : list level) : bool :=
+  match ps, us with
+  | [], [] => true
+  | p :: ps', LParam q :: us' => name_eqb p q && c_levels_are_params ps' us'
+  | _, _ => false
+  end.
+
+Definition cm_subst_levels_id (ps : list name) (us : list level) (e : cexpr) (nid : positive)
+    : cexpr * positive :=
+  match ps with
+  | [] => (e, nid)
+  | _ =>
+      if negb (ce_hlp e) || c_levels_are_params ps us then (e, nid)
+      else let '(r, _, nid') := cm_subst_levels_go ps us e (PositiveMap.empty _) nid in (r, nid')
+  end.
+
+Fixpoint cm_apps_id (head : cexpr) (args : list cexpr) (nid : positive) : cexpr * positive :=
+  match args with
+  | [] => (head, nid)
+  | a :: rest => cm_apps_id (c_tag_dag nid (mk_capp head a)) rest (Pos.succ nid)
+  end.
+
+Fixpoint cm_beta_collect_id (head : cexpr) (args values : list cexpr) (nid : positive)
+    : cexpr * positive :=
+  match args with
+  | [] => cm_instantiate_many_id head values nid
+  | a :: rest =>
+      match head with
+      | CLam _ _ _ _ body => cm_beta_collect_id body rest (a :: values) nid
+      | _ =>
+          let '(h', n1) := cm_instantiate_many_id head values nid in
+          cm_apps_id h' (a :: rest) n1
+      end
+  end.
+
+Definition cm_beta_id (head : cexpr) (args : list cexpr) (nid : positive) : cexpr * positive :=
+  cm_beta_collect_id head args [] nid.
+
+(* Fast alpha-equality with O(1) DAG identity hit *)
 Fixpoint c_alpha (budget : nat) (t s : cexpr) {struct t} : bool * nat :=
   if c_dag_same t s then (true, budget)
   else
@@ -406,7 +895,7 @@ Fixpoint c_alpha (budget : nat) (t s : cexpr) {struct t} : bool * nat :=
         end
     end.
 
-Definition c_alpha_eq (t s : cexpr) : bool := fst (c_alpha 512 t s).
+Definition c_alpha_eq (t s : cexpr) : bool := fst (c_alpha 128 t s).
 
 Fixpoint c_expr_eqb (t s : cexpr) : bool :=
   if c_dag_same t s then true
@@ -427,6 +916,26 @@ Fixpoint c_expr_eqb (t s : cexpr) : bool :=
     | _, _ => false
     end.
 
+Fixpoint c_level_is_zero (u : level) : option bool :=
+  match u with
+  | LZero => Some true
+  | LSucc _ => Some false
+  | LMax a b =>
+      match c_level_is_zero a, c_level_is_zero b with
+      | Some false, _ | _, Some false => Some false
+      | Some true, Some true => Some true
+      | _, _ => None
+      end
+  | LIMax _ b => c_level_is_zero b
+  | _ => None
+  end.
+
+Definition c_is_prop_level (fuel : nat) (u : level) : result bool :=
+  match c_level_is_zero u with
+  | Some b => Accept b
+  | None => level_equiv fuel u LZero
+  end.
+
 Definition c_nat_value (e : cexpr) : option N :=
   match e with
   | CLit _ (LitNat n) => Some n
@@ -440,6 +949,9 @@ Definition c_nat_constructor (n : N) : cexpr :=
 
 Definition c_is_true (e : cexpr) : bool :=
   match e with CConst _ n [] => name_eqb n core_true_name | _ => false end.
+
+Definition c_is_false (e : cexpr) : bool :=
+  match e with CConst _ n [] => name_eqb n core_false_name | _ => false end.
 
 Definition c_is_eager_reduce_argument (e : cexpr) : bool :=
   match fst (c_spine e []) with
@@ -487,7 +999,7 @@ Definition c_expand_string (s : string) : result cexpr :=
 Definition c_core_nat : cexpr := mk_cconst core_nat_name [].
 Definition c_core_string : cexpr := mk_cconst core_string_name [].
 
-(* Compile DAG rows once into a PositiveMap of cexprs tagged with Some id *)
+(* Compile DAG rows into a PositiveMap of hash-consed cexprs *)
 Definition c_arena_table := PositiveMap.t cexpr.
 
 Definition c_arena_ref (tbl : c_arena_table) (id : positive) : result cexpr :=
@@ -496,46 +1008,8 @@ Definition c_arena_ref (tbl : c_arena_table) (id : positive) : result cexpr :=
   | None => Reject MalformedDeclaration
   end.
 
-Definition c_arena_compile_node (nat_ready str_ready : bool)
-    (tbl : c_arena_table) (id : positive) (node : dag_node) : result cexpr :=
-  match node with
-  | DBVar i => Accept (c_tag_dag id (mk_cbvar i))
-  | DFVar n => Accept (c_tag_dag id (mk_cfvar n))
-  | DMVar n => Accept (c_tag_dag id (mk_cmvar n))
-  | DSort u => Accept (c_tag_dag id (mk_csort u))
-  | DConst n us => Accept (c_tag_dag id (mk_cconst n us))
-  | DApp f a =>
-      fe <- c_arena_ref tbl f ;; ae <- c_arena_ref tbl a ;;
-      Accept (c_tag_dag id (mk_capp fe ae))
-  | DLam n bi d b =>
-      de <- c_arena_ref tbl d ;; be <- c_arena_ref tbl b ;;
-      Accept (c_tag_dag id (mk_clam n bi de be))
-  | DPi n bi d b =>
-      de <- c_arena_ref tbl d ;; be <- c_arena_ref tbl b ;;
-      Accept (c_tag_dag id (mk_cpi n bi de be))
-  | DLet n t v b nd =>
-      te <- c_arena_ref tbl t ;; ve <- c_arena_ref tbl v ;; be <- c_arena_ref tbl b ;;
-      Accept (c_tag_dag id (mk_clet n te ve be nd))
-  | DLit l => Accept (c_tag_dag id (mk_clit nat_ready str_ready l))
-  | DProj n i a =>
-      ae <- c_arena_ref tbl a ;;
-      Accept (c_tag_dag id (mk_cproj n i ae))
-  | DMData a =>
-      ae <- c_arena_ref tbl a ;;
-      Accept (c_tag_dag id (mk_cmdata ae))
-  end.
-
-Fixpoint c_arena_build (nat_ready str_ready : bool)
-    (tbl : c_arena_table) (rows : list (positive * dag_node)) : result c_arena_table :=
-  match rows with
-  | [] => Accept tbl
-  | (id, node) :: rest =>
-      ce <- c_arena_compile_node nat_ready str_ready tbl id node ;;
-      c_arena_build nat_ready str_ready (PositiveMap.add id ce tbl) rest
-  end.
-
 (* ========================================================================= *)
-(* 2. O(1) Interned Contexts, Caches, & Union-Find EquivManager              *)
+(* 2. Pure-Gallina Hash-Consing, O(1) Interned Contexts, Caches, & UnionFind *)
 (* ========================================================================= *)
 
 Record c_binding : Type := {
@@ -576,17 +1050,19 @@ Definition c_is_non_let_local (g : c_context) (e : cexpr) : bool :=
   | _ => false
   end.
 
-(* Pure-Gallina Union-Find EquivManager keyed by O(1) (cc_id, cexpr) *)
+(* Pure-Gallina Union-Find EquivManager keyed by exact (cc_id, expr_id) trie *)
 Record c_equiv_manager : Type := {
   cem_next   : positive;
-  cem_nodes  : CacheMap.t (list (positive * cexpr * positive));
-  cem_parent : PositiveMap.t positive
+  cem_nodes  : PositiveMap.t (PositiveMap.t positive);
+  cem_parent : PositiveMap.t positive;
+  cem_rank   : PositiveMap.t positive
 }.
 
 Definition cem_empty : c_equiv_manager := {|
   cem_next   := 1%positive;
-  cem_nodes  := CacheMap.empty _;
-  cem_parent := PositiveMap.empty _
+  cem_nodes  := PositiveMap.empty _;
+  cem_parent := PositiveMap.empty _;
+  cem_rank   := PositiveMap.empty _
 |}.
 
 Fixpoint cem_find_root_fuel (fuel : nat) (parents : PositiveMap.t positive)
@@ -603,95 +1079,433 @@ Fixpoint cem_find_root_fuel (fuel : nat) (parents : PositiveMap.t positive)
 Definition cem_find_root (em : c_equiv_manager) (id : positive) : positive :=
   cem_find_root_fuel 64 (cem_parent em) id.
 
-Fixpoint cem_bucket_lookup (cid : positive) (e : cexpr)
-    (xs : list (positive * cexpr * positive)) : option positive :=
-  match xs with
-  | [] => None
-  | (cid', e', nid) :: rest =>
-      if Pos.eqb cid cid' && fst (c_alpha 1024 e e') then Some nid
-      else cem_bucket_lookup cid e rest
-  end.
-
-Definition cem_is_equiv_ro (em : c_equiv_manager) (h1 h2 cid : positive)
-    (t s : cexpr) : bool :=
-  match cache_find h1 (cem_nodes em), cache_find h2 (cem_nodes em) with
-  | Some b1, Some b2 =>
-      match cem_bucket_lookup cid t b1, cem_bucket_lookup cid s b2 with
+Definition cem_is_equiv_ro (em : c_equiv_manager) (cid eid1 eid2 : positive) : bool :=
+  match PositiveMap.find cid (cem_nodes em) with
+  | None => false
+  | Some inner =>
+      match PositiveMap.find eid1 inner, PositiveMap.find eid2 inner with
       | Some id1, Some id2 => Pos.eqb (cem_find_root em id1) (cem_find_root em id2)
       | _, _ => false
       end
-  | _, _ => false
   end.
 
-Definition cem_intern (em : c_equiv_manager) (h cid : positive) (e : cexpr)
+Definition cem_intern (em : c_equiv_manager) (cid eid : positive)
     : positive * c_equiv_manager :=
-  let bucket := match cache_find h (cem_nodes em) with Some b => b | None => [] end in
-  match cem_bucket_lookup cid e bucket with
+  match pmap2_find cid eid (cem_nodes em) with
   | Some id => (id, em)
   | None =>
       let id := cem_next em in
-      let bucket' := (cid, e, id) :: firstn 3 bucket in
       (id, {| cem_next   := Pos.succ id;
-              cem_nodes  := PositiveMap.add h bucket' (cem_nodes em);
-              cem_parent := cem_parent em |})
+              cem_nodes  := pmap2_add cid eid id (cem_nodes em);
+              cem_parent := cem_parent em;
+              cem_rank   := cem_rank em |})
   end.
 
-Definition cem_add_equiv (em : c_equiv_manager) (h1 h2 cid : positive)
-    (t s : cexpr) : c_equiv_manager :=
-  let '(id1, em1) := cem_intern em h1 cid t in
-  let '(id2, em2) := cem_intern em1 h2 cid s in
+Definition cem_rank_of (ranks : PositiveMap.t positive) (r : positive) : positive :=
+  match PositiveMap.find r ranks with Some k => k | None => 1%positive end.
+
+Definition cem_compress (id root : positive) (parents : PositiveMap.t positive)
+    : PositiveMap.t positive :=
+  if Pos.eqb id root then parents else PositiveMap.add id root parents.
+
+Definition cem_add_equiv (em : c_equiv_manager) (cid eid1 eid2 : positive)
+    : c_equiv_manager :=
+  let '(id1, em1) := cem_intern em cid eid1 in
+  let '(id2, em2) := cem_intern em1 cid eid2 in
   let r1 := cem_find_root em2 id1 in
   let r2 := cem_find_root em2 id2 in
-  if Pos.eqb r1 r2 then em2
-  else {| cem_next   := cem_next em2;
-          cem_nodes  := cem_nodes em2;
-          cem_parent := PositiveMap.add r1 r2 (cem_parent em2) |}.
+  if Pos.eqb r1 r2 then
+    {| cem_next   := cem_next em2;
+       cem_nodes  := cem_nodes em2;
+       cem_parent := cem_compress id2 r1 (cem_compress id1 r1 (cem_parent em2));
+       cem_rank   := cem_rank em2 |}
+  else
+    let k1 := cem_rank_of (cem_rank em2) r1 in
+    let k2 := cem_rank_of (cem_rank em2) r2 in
+    match Pos.compare k1 k2 with
+    | Lt =>
+        {| cem_next   := cem_next em2;
+           cem_nodes  := cem_nodes em2;
+           cem_parent := cem_compress id2 r2 (cem_compress id1 r2 (PositiveMap.add r1 r2 (cem_parent em2)));
+           cem_rank   := cem_rank em2 |}
+    | Gt =>
+        {| cem_next   := cem_next em2;
+           cem_nodes  := cem_nodes em2;
+           cem_parent := cem_compress id2 r1 (cem_compress id1 r1 (PositiveMap.add r2 r1 (cem_parent em2)));
+           cem_rank   := cem_rank em2 |}
+    | Eq =>
+        {| cem_next   := cem_next em2;
+           cem_nodes  := cem_nodes em2;
+           cem_parent := cem_compress id2 r2 (cem_compress id1 r2 (PositiveMap.add r1 r2 (cem_parent em2)));
+           cem_rank   := PositiveMap.add r2 (Pos.succ k2) (cem_rank em2) |}
+    end.
 
 (* Compiled declaration & recursor rule cache *)
 Record compiled_decl : Type := {
-  cd_decl  : declaration;
-  cd_type  : cexpr;
-  cd_value : option cexpr;
-  cd_rules : list (name * nat * cexpr)
+  cd_decl             : declaration;
+  cd_type             : cexpr;
+  cd_rules            : list (name * nat * cexpr);
+  cd_major_induct     : option name;
+  cd_elim_arg         : option (nat * nat);
+  cd_is_non_prop_type : bool
 }.
 
-Record checker_state : Type := {
-  cs_whnf_cache  : CacheMap.t (list (positive * cexpr * cexpr));
-  cs_infer_cache : CacheMap.t (list (bool * positive * cexpr * cexpr));
-  cs_defeq_cache : CacheMap.t (list (positive * cexpr * cexpr * bool));
-  cs_fail_cache  : CacheMap.t (list (positive * cexpr * cexpr));
-  cs_equiv       : c_equiv_manager;
-  cs_decl_cache  : CacheMap.t (list (name * compiled_decl));
-  cs_ctx_trie    : PositiveMap.t (list (cexpr * option cexpr * positive));
-  cs_next_ctx    : positive
+(* Hash-consing table assigning canonical alpha-equivalence IDs via exact tries *)
+Record hc_store : Type := {
+  hc_app_tbl   : PositiveMap.t (PositiveMap.t (positive * cexpr));
+  hc_lam_tbl   : PositiveMap.t (PositiveMap.t positive);
+  hc_pi_tbl    : PositiveMap.t (PositiveMap.t positive);
+  hc_let_tbl   : PositiveMap.t (PositiveMap.t (PositiveMap.t positive));
+  hc_bvar_tbl  : PositiveMap.t (positive * cexpr);
+  hc_other_tbl : CacheMap.t (list (cexpr * positive));
+  hc_next_id   : positive
 }.
 
-Definition empty_checker_state : checker_state := {|
-  cs_whnf_cache  := CacheMap.empty _;
-  cs_infer_cache := CacheMap.empty _;
-  cs_defeq_cache := CacheMap.empty _;
-  cs_fail_cache  := CacheMap.empty _;
-  cs_equiv       := cem_empty;
-  cs_decl_cache  := CacheMap.empty _;
-  cs_ctx_trie    := PositiveMap.empty _;
-  cs_next_ctx    := 2%positive
+Definition empty_hc_store : hc_store := {|
+  hc_app_tbl   := PositiveMap.empty _;
+  hc_lam_tbl   := PositiveMap.empty _;
+  hc_pi_tbl    := PositiveMap.empty _;
+  hc_let_tbl   := PositiveMap.empty _;
+  hc_bvar_tbl  := PositiveMap.empty _;
+  hc_other_tbl := CacheMap.empty _;
+  hc_next_id   := 1%positive
 |}.
 
-Definition cache_bucket_cap : nat := 4.
-
-Definition c_push_capped {A : Type} (x : A) (xs : list A) : list A :=
-  x :: firstn (pred cache_bucket_cap) xs.
-
-Definition c_should_cache_whnf (g : c_context) (e : cexpr) : bool :=
+(* Bounded leaf hash used only in hc_other_tbl (non-bvar leaves, proj, mdata) *)
+Definition c_other_hash (e : cexpr) : positive :=
   match e with
-  | CBVar _ _ | CSort _ _ | CMVar _ _ | CPi _ _ _ _ _ | CLit _ _ | CLam _ _ _ _ _ => false
-  | CFVar _ n =>
-      match c_find_free n (cc_free g) with
-      | Some b => match cb_value b with Some _ => true | None => false end
-      | None => false
-      end
-  | _ => true
+  | CBVar _ i => pos_of_nat_fast i
+  | CFVar _ n => xI (hash_name n)
+  | CMVar _ n => xO (hash_name n)
+  | CSort _ u => xI (xO (hash_level u))
+  | CConst _ n _ => xO (xO (hash_name n))
+  | CLit _ (LitNat n) => xI (xI (pos_of_N_fast n))
+  | CLit _ (LitString s) => xO (xI (hash_string s))
+  | CProj _ n _ _ => xI (xI (xO (hash_name n)))
+  | CMData _ a => match ce_dag a with Some id => xO (xI (xO id)) | None => 7%positive end
+  | _ => 1%positive
   end.
+
+(* O(1) shallow equality for leaves, CProj, and CMData whose child already has a DAG ID *)
+Definition c_shallow_eqb (t s : cexpr) : bool :=
+  match t, s with
+  | CBVar _ i, CBVar _ j => Nat.eqb i j
+  | CFVar _ n, CFVar _ m | CMVar _ n, CMVar _ m => name_eqb n m
+  | CSort _ u, CSort _ v => level_eqb u v
+  | CConst _ n us, CConst _ m vs => name_eqb n m && list_eqb level_eqb us vs
+  | CLit _ a, CLit _ b => literal_eqb a b
+  | CProj _ n i a, CProj _ m j b => name_eqb n m && Nat.eqb i j && c_dag_same a b
+  | CMData _ a, CMData _ b => c_dag_same a b
+  | _, _ => false
+  end.
+
+Fixpoint hc_find_other (e : cexpr) (xs : list (cexpr * positive)) : option positive :=
+  match xs with
+  | [] => None
+  | (e', id) :: rest => if c_shallow_eqb e e' then Some id else hc_find_other e rest
+  end.
+
+Definition hc_intern_bvar (i : nat) (hc : hc_store) : cexpr * positive * hc_store :=
+  let k := Pos.of_succ_nat i in
+  match PositiveMap.find k (hc_bvar_tbl hc) with
+  | Some (id, e_canon) => (e_canon, id, hc)
+  | None =>
+      let id := hc_next_id hc in
+      let e' := c_tag_dag id (mk_cbvar i) in
+      (e', id,
+       {| hc_app_tbl   := hc_app_tbl hc;
+          hc_lam_tbl   := hc_lam_tbl hc;
+          hc_pi_tbl    := hc_pi_tbl hc;
+          hc_let_tbl   := hc_let_tbl hc;
+          hc_bvar_tbl  := PositiveMap.add k (id, e') (hc_bvar_tbl hc);
+          hc_other_tbl := hc_other_tbl hc;
+          hc_next_id   := Pos.succ id |})
+  end.
+
+Definition hc_intern_other (e : cexpr) (hc : hc_store) : cexpr * positive * hc_store :=
+  match e with
+  | CBVar _ i => hc_intern_bvar i hc
+  | _ =>
+      let h := c_other_hash e in
+      let bucket := match cache_find h (hc_other_tbl hc) with Some b => b | None => [] end in
+      match hc_find_other e bucket with
+      | Some id => (c_tag_dag id e, id, hc)
+      | None =>
+          let id := hc_next_id hc in
+          let e' := c_tag_dag id e in
+          (e', id,
+           {| hc_app_tbl   := hc_app_tbl hc;
+              hc_lam_tbl   := hc_lam_tbl hc;
+              hc_pi_tbl    := hc_pi_tbl hc;
+              hc_let_tbl   := hc_let_tbl hc;
+              hc_bvar_tbl  := hc_bvar_tbl hc;
+              hc_other_tbl := PositiveMap.add h ((e', id) :: bucket) (hc_other_tbl hc);
+              hc_next_id   := Pos.succ id |})
+      end
+  end.
+
+Definition hc_mk_app_ids (f a : cexpr) (idf ida : positive) (hc : hc_store)
+    : cexpr * positive * hc_store :=
+  match pmap2_find idf ida (hc_app_tbl hc) with
+  | Some (id, e_canon) => (e_canon, id, hc)
+  | None =>
+      let id := hc_next_id hc in
+      let e' := c_tag_dag id (mk_capp f a) in
+      (e', id,
+       {| hc_app_tbl   := pmap2_add idf ida (id, e') (hc_app_tbl hc);
+          hc_lam_tbl   := hc_lam_tbl hc;
+          hc_pi_tbl    := hc_pi_tbl hc;
+          hc_let_tbl   := hc_let_tbl hc;
+          hc_bvar_tbl  := hc_bvar_tbl hc;
+          hc_other_tbl := hc_other_tbl hc;
+          hc_next_id   := Pos.succ id |})
+  end.
+
+Definition hc_mk_lam_ids (n : name) (bi : binder_info) (d b : cexpr) (idd idb : positive)
+    (hc : hc_store) : cexpr * positive * hc_store :=
+  let e := mk_clam n bi d b in
+  match pmap2_find idd idb (hc_lam_tbl hc) with
+  | Some id => (c_tag_dag id e, id, hc)
+  | None =>
+      let id := hc_next_id hc in
+      (c_tag_dag id e, id,
+       {| hc_app_tbl   := hc_app_tbl hc;
+          hc_lam_tbl   := pmap2_add idd idb id (hc_lam_tbl hc);
+          hc_pi_tbl    := hc_pi_tbl hc;
+          hc_let_tbl   := hc_let_tbl hc;
+          hc_bvar_tbl  := hc_bvar_tbl hc;
+          hc_other_tbl := hc_other_tbl hc;
+          hc_next_id   := Pos.succ id |})
+  end.
+
+Definition hc_mk_pi_ids (n : name) (bi : binder_info) (d b : cexpr) (idd idb : positive)
+    (hc : hc_store) : cexpr * positive * hc_store :=
+  let e := mk_cpi n bi d b in
+  match pmap2_find idd idb (hc_pi_tbl hc) with
+  | Some id => (c_tag_dag id e, id, hc)
+  | None =>
+      let id := hc_next_id hc in
+      (c_tag_dag id e, id,
+       {| hc_app_tbl   := hc_app_tbl hc;
+          hc_lam_tbl   := hc_lam_tbl hc;
+          hc_pi_tbl    := pmap2_add idd idb id (hc_pi_tbl hc);
+          hc_let_tbl   := hc_let_tbl hc;
+          hc_bvar_tbl  := hc_bvar_tbl hc;
+          hc_other_tbl := hc_other_tbl hc;
+          hc_next_id   := Pos.succ id |})
+  end.
+
+Definition hc_mk_let_ids (n : name) (t v b : cexpr) (nd : bool) (idt idv idb : positive)
+    (hc : hc_store) : cexpr * positive * hc_store :=
+  let e := mk_clet n t v b nd in
+  match pmap3_find idt idv idb (hc_let_tbl hc) with
+  | Some id => (c_tag_dag id e, id, hc)
+  | None =>
+      let id := hc_next_id hc in
+      (c_tag_dag id e, id,
+       {| hc_app_tbl   := hc_app_tbl hc;
+          hc_lam_tbl   := hc_lam_tbl hc;
+          hc_pi_tbl    := hc_pi_tbl hc;
+          hc_let_tbl   := pmap3_add idt idv idb id (hc_let_tbl hc);
+          hc_bvar_tbl  := hc_bvar_tbl hc;
+          hc_other_tbl := hc_other_tbl hc;
+          hc_next_id   := Pos.succ id |})
+  end.
+
+Fixpoint hc_intern (e : cexpr) (hc : hc_store) {struct e} : cexpr * positive * hc_store :=
+  match ce_dag e with
+  | Some id => (e, id, hc)
+  | None =>
+      match e with
+      | CBVar _ i => hc_intern_bvar i hc
+      | CApp _ f a =>
+          let '(f', idf, hc1) := hc_intern f hc in
+          let '(a', ida, hc2) := hc_intern a hc1 in
+          hc_mk_app_ids f' a' idf ida hc2
+      | CLam _ n bi d b =>
+          let '(d', idd, hc1) := hc_intern d hc in
+          let '(b', idb, hc2) := hc_intern b hc1 in
+          hc_mk_lam_ids n bi d' b' idd idb hc2
+      | CPi _ n bi d b =>
+          let '(d', idd, hc1) := hc_intern d hc in
+          let '(b', idb, hc2) := hc_intern b hc1 in
+          hc_mk_pi_ids n bi d' b' idd idb hc2
+      | CLet _ n t v b nd =>
+          let '(t', idt, hc1) := hc_intern t hc in
+          let '(v', idv, hc2) := hc_intern v hc1 in
+          let '(b', idb, hc3) := hc_intern b hc2 in
+          hc_mk_let_ids n t' v' b' nd idt idv idb hc3
+      | CProj _ n i a =>
+          let '(a', _, hc1) := hc_intern a hc in
+          hc_intern_other (mk_cproj n i a') hc1
+      | CMData _ a =>
+          let '(a', _, hc1) := hc_intern a hc in
+          hc_intern_other (mk_cmdata a') hc1
+      | _ => hc_intern_other e hc
+      end
+  end.
+
+Definition hc_intern_ce (e : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(e', _, hc') := hc_intern e hc in (e', hc').
+
+Definition hc_app (f a : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(f', idf, hc1) := hc_intern f hc in
+  let '(a', ida, hc2) := hc_intern a hc1 in
+  let '(e', _, hc3) := hc_mk_app_ids f' a' idf ida hc2 in
+  (e', hc3).
+
+Definition hc_lam (n : name) (bi : binder_info) (d b : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(d', idd, hc1) := hc_intern d hc in
+  let '(b', idb, hc2) := hc_intern b hc1 in
+  let '(e', _, hc3) := hc_mk_lam_ids n bi d' b' idd idb hc2 in
+  (e', hc3).
+
+Definition hc_pi (n : name) (bi : binder_info) (d b : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(d', idd, hc1) := hc_intern d hc in
+  let '(b', idb, hc2) := hc_intern b hc1 in
+  let '(e', _, hc3) := hc_mk_pi_ids n bi d' b' idd idb hc2 in
+  (e', hc3).
+
+Definition hc_let (n : name) (t v b : cexpr) (nd : bool) (hc : hc_store) : cexpr * hc_store :=
+  let '(t', idt, hc1) := hc_intern t hc in
+  let '(v', idv, hc2) := hc_intern v hc1 in
+  let '(b', idb, hc3) := hc_intern b hc2 in
+  let '(e', _, hc4) := hc_mk_let_ids n t' v' b' nd idt idv idb hc3 in
+  (e', hc4).
+
+Definition hc_proj (n : name) (i : nat) (a : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(a', _, hc1) := hc_intern a hc in
+  let '(e', _, hc2) := hc_intern_other (mk_cproj n i a') hc1 in
+  (e', hc2).
+
+Definition hc_mdata (a : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(a', _, hc1) := hc_intern a hc in
+  let '(e', _, hc2) := hc_intern_other (mk_cmdata a') hc1 in
+  (e', hc2).
+
+Definition hc_leaf (e : cexpr) (hc : hc_store) : cexpr * hc_store :=
+  let '(e', _, hc1) := hc_intern_other e hc in
+  (e', hc1).
+
+Fixpoint hc_of_expr (nat_r str_r : bool) (e : expr) (hc : hc_store) : cexpr * hc_store :=
+  match e with
+  | EBVar i => let '(r, _, hc') := hc_intern_bvar i hc in (r, hc')
+  | EFVar n => hc_leaf (mk_cfvar n) hc
+  | EMVar n => hc_leaf (mk_cmvar n) hc
+  | ESort u => hc_leaf (mk_csort u) hc
+  | EConst n us => hc_leaf (mk_cconst n us) hc
+  | EApp f a =>
+      let '(f', hc1) := hc_of_expr nat_r str_r f hc in
+      let '(a', hc2) := hc_of_expr nat_r str_r a hc1 in
+      hc_app f' a' hc2
+  | ELam n bi d b =>
+      let '(d', hc1) := hc_of_expr nat_r str_r d hc in
+      let '(b', hc2) := hc_of_expr nat_r str_r b hc1 in
+      hc_lam n bi d' b' hc2
+  | EPi n bi d b =>
+      let '(d', hc1) := hc_of_expr nat_r str_r d hc in
+      let '(b', hc2) := hc_of_expr nat_r str_r b hc1 in
+      hc_pi n bi d' b' hc2
+  | ELet n t v b nd =>
+      let '(t', hc1) := hc_of_expr nat_r str_r t hc in
+      let '(v', hc2) := hc_of_expr nat_r str_r v hc1 in
+      let '(b', hc3) := hc_of_expr nat_r str_r b hc2 in
+      hc_let n t' v' b' nd hc3
+  | ELit l => hc_leaf (mk_clit nat_r str_r l) hc
+  | EProj n i a =>
+      let '(a', hc1) := hc_of_expr nat_r str_r a hc in
+      hc_proj n i a' hc1
+  | EMData a =>
+      let '(a', hc1) := hc_of_expr nat_r str_r a hc in
+      hc_mdata a' hc1
+  end.
+
+Definition c_arena_compile_node_hc (nat_ready str_ready : bool)
+    (tbl : c_arena_table) (node : dag_node) (hc : hc_store) : result (cexpr * hc_store) :=
+  match node with
+  | DBVar i => Accept (hc_leaf (mk_cbvar i) hc)
+  | DFVar n => Accept (hc_leaf (mk_cfvar n) hc)
+  | DMVar n => Accept (hc_leaf (mk_cmvar n) hc)
+  | DSort u => Accept (hc_leaf (mk_csort u) hc)
+  | DConst n us => Accept (hc_leaf (mk_cconst n us) hc)
+  | DApp f a =>
+      fe <- c_arena_ref tbl f ;; ae <- c_arena_ref tbl a ;;
+      Accept (hc_app fe ae hc)
+  | DLam n bi d b =>
+      de <- c_arena_ref tbl d ;; be <- c_arena_ref tbl b ;;
+      Accept (hc_lam n bi de be hc)
+  | DPi n bi d b =>
+      de <- c_arena_ref tbl d ;; be <- c_arena_ref tbl b ;;
+      Accept (hc_pi n bi de be hc)
+  | DLet n t v b nd =>
+      te <- c_arena_ref tbl t ;; ve <- c_arena_ref tbl v ;; be <- c_arena_ref tbl b ;;
+      Accept (hc_let n te ve be nd hc)
+  | DLit l => Accept (hc_leaf (mk_clit nat_ready str_ready l) hc)
+  | DProj n i a =>
+      ae <- c_arena_ref tbl a ;;
+      Accept (hc_proj n i ae hc)
+  | DMData a =>
+      ae <- c_arena_ref tbl a ;;
+      Accept (hc_mdata ae hc)
+  end.
+
+Fixpoint c_arena_build_hc (nat_ready str_ready : bool)
+    (tbl : c_arena_table) (rows : list (positive * dag_node)) (hc : hc_store)
+    : result (c_arena_table * hc_store) :=
+  match rows with
+  | [] => Accept (tbl, hc)
+  | (id, node) :: rest =>
+      res <- c_arena_compile_node_hc nat_ready str_ready tbl node hc ;;
+      let '(ce, hc') := res in
+      c_arena_build_hc nat_ready str_ready (PositiveMap.add id ce tbl) rest hc'
+  end.
+
+Record checker_state : Type := {
+  cs_whnf_cache        : PositiveMap.t (PositiveMap.t cexpr);
+  cs_infer_chk_cache   : PositiveMap.t (PositiveMap.t cexpr);
+  cs_infer_nochk_cache : PositiveMap.t (PositiveMap.t cexpr);
+  cs_defeq_cache       : PositiveMap.t (PositiveMap.t (PositiveMap.t bool));
+  cs_fail_cache        : PositiveMap.t (PositiveMap.t (PositiveMap.t unit));
+  cs_equiv             : c_equiv_manager;
+  cs_decl_cache        : CacheMap.t (list (name * compiled_decl));
+  cs_val_cache         : CacheMap.t (list (name * cexpr));
+  cs_lsubst_cache      : PositiveMap.t (list (list name * list level * cexpr));
+  cs_ctx_trie          : PositiveMap.t (list (positive * option positive * positive));
+  cs_next_ctx          : positive;
+  cs_hc                : hc_store
+}.
+
+Definition initial_checker_state (hc : hc_store) : checker_state := {|
+  cs_whnf_cache        := PositiveMap.empty _;
+  cs_infer_chk_cache   := PositiveMap.empty _;
+  cs_infer_nochk_cache := PositiveMap.empty _;
+  cs_defeq_cache       := PositiveMap.empty _;
+  cs_fail_cache        := PositiveMap.empty _;
+  cs_equiv             := cem_empty;
+  cs_decl_cache        := CacheMap.empty _;
+  cs_val_cache         := CacheMap.empty _;
+  cs_lsubst_cache      := PositiveMap.empty _;
+  cs_ctx_trie          := PositiveMap.empty _;
+  cs_next_ctx          := 2%positive;
+  cs_hc                := hc
+|}.
+
+Definition empty_checker_state : checker_state :=
+  initial_checker_state empty_hc_store.
+
+Definition st_set_hc (hc : hc_store) (st : checker_state) : checker_state :=
+  {| cs_whnf_cache        := cs_whnf_cache st;
+     cs_infer_chk_cache   := cs_infer_chk_cache st;
+     cs_infer_nochk_cache := cs_infer_nochk_cache st;
+     cs_defeq_cache       := cs_defeq_cache st;
+     cs_fail_cache        := cs_fail_cache st;
+     cs_equiv             := cs_equiv st;
+     cs_decl_cache        := cs_decl_cache st;
+     cs_val_cache         := cs_val_cache st;
+     cs_lsubst_cache      := cs_lsubst_cache st;
+     cs_ctx_trie          := cs_ctx_trie st;
+     cs_next_ctx          := cs_next_ctx st;
+     cs_hc                := hc |}.
 
 Definition c_should_cache_infer (e : cexpr) : bool :=
   match e with
@@ -705,139 +1519,121 @@ Definition c_is_trivial_defeq_expr (e : cexpr) : bool :=
   | _ => false
   end.
 
-Fixpoint c_whnf_bucket_find (cid : positive) (e : cexpr)
-    (xs : list (positive * cexpr * cexpr)) : option cexpr :=
-  match xs with
-  | [] => None
-  | (cid', e', v) :: rest =>
-      if Pos.eqb cid cid' && fst (c_alpha 1024 e e') then Some v
-      else c_whnf_bucket_find cid e rest
-  end.
+Definition c_whnf_find (cid eid : positive) (st : checker_state) : option cexpr :=
+  pmap2_find cid eid (cs_whnf_cache st).
 
-Definition c_whnf_find_h (h cid : positive) (e : cexpr) (st : checker_state)
-    : option cexpr :=
-  match cache_find h (cs_whnf_cache st) with
-  | None => None
-  | Some xs => c_whnf_bucket_find cid e xs
-  end.
-
-Definition c_whnf_put_h (h cid : positive) (e v : cexpr) (st : checker_state)
+Definition c_whnf_put (cid eid : positive) (v : cexpr) (st : checker_state)
     : checker_state :=
-  let xs := match cache_find h (cs_whnf_cache st) with Some b => b | None => [] end in
-  {| cs_whnf_cache  := PositiveMap.add h (c_push_capped (cid, e, v) xs) (cs_whnf_cache st);
-     cs_infer_cache := cs_infer_cache st;
-     cs_defeq_cache := cs_defeq_cache st;
-     cs_fail_cache  := cs_fail_cache st;
-     cs_equiv       := cs_equiv st;
-     cs_decl_cache  := cs_decl_cache st;
-     cs_ctx_trie    := cs_ctx_trie st;
-     cs_next_ctx    := cs_next_ctx st |}.
+  {| cs_whnf_cache        := pmap2_add cid eid v (cs_whnf_cache st);
+     cs_infer_chk_cache   := cs_infer_chk_cache st;
+     cs_infer_nochk_cache := cs_infer_nochk_cache st;
+     cs_defeq_cache       := cs_defeq_cache st;
+     cs_fail_cache        := cs_fail_cache st;
+     cs_equiv             := cs_equiv st;
+     cs_decl_cache        := cs_decl_cache st;
+     cs_val_cache         := cs_val_cache st;
+     cs_lsubst_cache      := cs_lsubst_cache st;
+     cs_ctx_trie          := cs_ctx_trie st;
+     cs_next_ctx          := cs_next_ctx st;
+     cs_hc                := cs_hc st |}.
 
-Fixpoint c_infer_bucket_find (flag : bool) (cid : positive) (e : cexpr)
-    (xs : list (bool * positive * cexpr * cexpr)) : option cexpr :=
-  match xs with
-  | [] => None
-  | (f', cid', e', v) :: rest =>
-      if Bool.eqb flag f' && Pos.eqb cid cid' && fst (c_alpha 1024 e e')
-      then Some v else c_infer_bucket_find flag cid e rest
-  end.
-
-Definition c_infer_find_h (h : positive) (checking : bool) (cid : positive) (e : cexpr)
+Definition c_infer_find (checking : bool) (cid eid : positive)
     (st : checker_state) : option cexpr :=
-  match cache_find h (cs_infer_cache st) with
-  | None => None
-  | Some xs => c_infer_bucket_find checking cid e xs
-  end.
+  pmap2_find cid eid (if checking then cs_infer_chk_cache st else cs_infer_nochk_cache st).
 
-Definition c_infer_put_h (h : positive) (checking : bool) (cid : positive) (e v : cexpr)
+Definition c_infer_put (checking : bool) (cid eid : positive) (v : cexpr)
     (st : checker_state) : checker_state :=
-  let xs := match cache_find h (cs_infer_cache st) with Some b => b | None => [] end in
-  {| cs_whnf_cache  := cs_whnf_cache st;
-     cs_infer_cache := PositiveMap.add h (c_push_capped (checking, cid, e, v) xs) (cs_infer_cache st);
-     cs_defeq_cache := cs_defeq_cache st;
-     cs_fail_cache  := cs_fail_cache st;
-     cs_equiv       := cs_equiv st;
-     cs_decl_cache  := cs_decl_cache st;
-     cs_ctx_trie    := cs_ctx_trie st;
-     cs_next_ctx    := cs_next_ctx st |}.
-
-Fixpoint c_defeq_bucket_find (cid : positive) (t s : cexpr)
-    (xs : list (positive * cexpr * cexpr * bool)) : option bool :=
-  match xs with
-  | [] => None
-  | (cid', t', s', v) :: rest =>
-      if Pos.eqb cid cid' &&
-         ((fst (c_alpha 1024 t t') && fst (c_alpha 1024 s s')) ||
-          (fst (c_alpha 1024 t s') && fst (c_alpha 1024 s t')))
-      then Some v
-      else c_defeq_bucket_find cid t s rest
-  end.
-
-Fixpoint c_fail_bucket_mem (cid : positive) (t s : cexpr)
-    (xs : list (positive * cexpr * cexpr)) : bool :=
-  match xs with
-  | [] => false
-  | (cid', t', s') :: rest =>
-      if Pos.eqb cid cid' &&
-         ((fst (c_alpha 1024 t t') && fst (c_alpha 1024 s s')) ||
-          (fst (c_alpha 1024 t s') && fst (c_alpha 1024 s t')))
-      then true
-      else c_fail_bucket_mem cid t s rest
-  end.
-
-Definition c_defeq_hashes (cid : positive) (t s : cexpr) : positive * positive * positive :=
-  let ht := ce_hash t in
-  let hs := ce_hash s in
-  let h1 := chash_mix cid ht in
-  let h2 := chash_mix cid hs in
-  let '(lo, hi) := if Pos.leb ht hs then (ht, hs) else (hs, ht) in
-  (h1, h2, chash_mix cid (chash_mix lo hi)).
-
-Definition c_defeq_find_h (h1 h2 hpair cid : positive) (t s : cexpr)
-    (st : checker_state) : option bool :=
-  if cem_is_equiv_ro (cs_equiv st) h1 h2 cid t s then Some true
+  if checking then
+    {| cs_whnf_cache        := cs_whnf_cache st;
+       cs_infer_chk_cache   := pmap2_add cid eid v (cs_infer_chk_cache st);
+       cs_infer_nochk_cache := cs_infer_nochk_cache st;
+       cs_defeq_cache       := cs_defeq_cache st;
+       cs_fail_cache        := cs_fail_cache st;
+       cs_equiv             := cs_equiv st;
+       cs_decl_cache        := cs_decl_cache st;
+       cs_val_cache         := cs_val_cache st;
+       cs_lsubst_cache      := cs_lsubst_cache st;
+       cs_ctx_trie          := cs_ctx_trie st;
+       cs_next_ctx          := cs_next_ctx st;
+       cs_hc                := cs_hc st |}
   else
-    match cache_find hpair (cs_defeq_cache st) with
-    | None => None
-    | Some xs => c_defeq_bucket_find cid t s xs
-    end.
+    {| cs_whnf_cache        := cs_whnf_cache st;
+       cs_infer_chk_cache   := cs_infer_chk_cache st;
+       cs_infer_nochk_cache := pmap2_add cid eid v (cs_infer_nochk_cache st);
+       cs_defeq_cache       := cs_defeq_cache st;
+       cs_fail_cache        := cs_fail_cache st;
+       cs_equiv             := cs_equiv st;
+       cs_decl_cache        := cs_decl_cache st;
+       cs_val_cache         := cs_val_cache st;
+       cs_lsubst_cache      := cs_lsubst_cache st;
+       cs_ctx_trie          := cs_ctx_trie st;
+       cs_next_ctx          := cs_next_ctx st;
+       cs_hc                := cs_hc st |}.
 
-Definition c_defeq_put_h (h1 h2 hpair cid : positive) (t s : cexpr)
-    (v : bool) (st : checker_state) : checker_state :=
-  let xs := match cache_find hpair (cs_defeq_cache st) with Some b => b | None => [] end in
-  let eqv' := if v then cem_add_equiv (cs_equiv st) h1 h2 cid t s else cs_equiv st in
-  {| cs_whnf_cache  := cs_whnf_cache st;
-     cs_infer_cache := cs_infer_cache st;
-     cs_defeq_cache := PositiveMap.add hpair (c_push_capped (cid, t, s, v) xs) (cs_defeq_cache st);
-     cs_fail_cache  := cs_fail_cache st;
-     cs_equiv       := eqv';
-     cs_decl_cache  := cs_decl_cache st;
-     cs_ctx_trie    := cs_ctx_trie st;
-     cs_next_ctx    := cs_next_ctx st |}.
+Definition c_defeq_order (id1 id2 : positive) : positive * positive :=
+  if Pos.leb id1 id2 then (id1, id2) else (id2, id1).
 
-Definition c_fail_mem_h (hpair cid : positive) (t s : cexpr) (st : checker_state) : bool :=
-  match cache_find hpair (cs_fail_cache st) with
+Definition c_defeq_find (cid lo hi : positive) (st : checker_state) : option bool :=
+  if cem_is_equiv_ro (cs_equiv st) cid lo hi then Some true
+  else pmap3_find cid lo hi (cs_defeq_cache st).
+
+Definition c_defeq_put (cid lo hi : positive) (v : bool) (st : checker_state)
+    : checker_state :=
+  let eqv' := if v then cem_add_equiv (cs_equiv st) cid lo hi else cs_equiv st in
+  {| cs_whnf_cache        := cs_whnf_cache st;
+     cs_infer_chk_cache   := cs_infer_chk_cache st;
+     cs_infer_nochk_cache := cs_infer_nochk_cache st;
+     cs_defeq_cache       := pmap3_add cid lo hi v (cs_defeq_cache st);
+     cs_fail_cache        := cs_fail_cache st;
+     cs_equiv             := eqv';
+     cs_decl_cache        := cs_decl_cache st;
+     cs_val_cache         := cs_val_cache st;
+     cs_lsubst_cache      := cs_lsubst_cache st;
+     cs_ctx_trie          := cs_ctx_trie st;
+     cs_next_ctx          := cs_next_ctx st;
+     cs_hc                := cs_hc st |}.
+
+Definition c_fail_mem (cid lo hi : positive) (st : checker_state) : bool :=
+  match pmap3_find cid lo hi (cs_fail_cache st) with
+  | Some _ => true
   | None => false
-  | Some xs => c_fail_bucket_mem cid t s xs
   end.
 
-Definition c_fail_put_h (hpair cid : positive) (t s : cexpr) (st : checker_state)
-    : checker_state :=
-  let xs := match cache_find hpair (cs_fail_cache st) with Some b => b | None => [] end in
-  {| cs_whnf_cache  := cs_whnf_cache st;
-     cs_infer_cache := cs_infer_cache st;
-     cs_defeq_cache := cs_defeq_cache st;
-     cs_fail_cache  := PositiveMap.add hpair (c_push_capped (cid, t, s) xs) (cs_fail_cache st);
-     cs_equiv       := cs_equiv st;
-     cs_decl_cache  := cs_decl_cache st;
-     cs_ctx_trie    := cs_ctx_trie st;
-     cs_next_ctx    := cs_next_ctx st |}.
+Definition c_fail_put (cid lo hi : positive) (st : checker_state) : checker_state :=
+  {| cs_whnf_cache        := cs_whnf_cache st;
+     cs_infer_chk_cache   := cs_infer_chk_cache st;
+     cs_infer_nochk_cache := cs_infer_nochk_cache st;
+     cs_defeq_cache       := cs_defeq_cache st;
+     cs_fail_cache        := pmap3_add cid lo hi tt (cs_fail_cache st);
+     cs_equiv             := cs_equiv st;
+     cs_decl_cache        := cs_decl_cache st;
+     cs_val_cache         := cs_val_cache st;
+     cs_lsubst_cache      := cs_lsubst_cache st;
+     cs_ctx_trie          := cs_ctx_trie st;
+     cs_next_ctx          := cs_next_ctx st;
+     cs_hc                := cs_hc st |}.
 
 Fixpoint c_decl_bucket_find (n : name) (xs : list (name * compiled_decl))
     : option compiled_decl :=
   match xs with
   | [] => None
   | (m, cd) :: rest => if name_eqb n m then Some cd else c_decl_bucket_find n rest
+  end.
+
+Fixpoint c_val_bucket_find (n : name) (xs : list (name * cexpr))
+    : option cexpr :=
+  match xs with
+  | [] => None
+  | (m, v) :: rest => if name_eqb n m then Some v else c_val_bucket_find n rest
+  end.
+
+Fixpoint c_lsubst_bucket_find (ps : list name) (us : list level)
+    (xs : list (list name * list level * cexpr)) : option cexpr :=
+  match xs with
+  | [] => None
+  | (ps', us', r) :: rest =>
+      if list_eqb level_eqb us us' && list_eqb name_eqb ps ps' then Some r
+      else c_lsubst_bucket_find ps us rest
   end.
 
 Fixpoint c_find_compiled_rule (cn : name) (rules : list (name * nat * cexpr))
@@ -855,6 +1651,59 @@ Fixpoint c_find_compiled_rule (cn : name) (rules : list (name * nat * cexpr))
 Definition c_act (A : Type) := checker_state -> result A * checker_state.
 Definition c_ret {A} (x : A) : c_act A := fun st => (Accept x, st).
 Definition c_pure {A} (r : result A) : c_act A := fun st => (r, st).
+Definition c_hc_op {A} (f : hc_store -> A * hc_store) : c_act A :=
+  fun st => let '(x, hc') := f (cs_hc st) in (Accept x, st_set_hc hc' st).
+Definition hc_set_next_id (nid : positive) (hc : hc_store) : hc_store :=
+  {| hc_app_tbl   := hc_app_tbl hc;
+     hc_lam_tbl   := hc_lam_tbl hc;
+     hc_pi_tbl    := hc_pi_tbl hc;
+     hc_let_tbl   := hc_let_tbl hc;
+     hc_bvar_tbl  := hc_bvar_tbl hc;
+     hc_other_tbl := hc_other_tbl hc;
+     hc_next_id   := nid |}.
+Definition c_id_op {A} (f : positive -> A * positive) : c_act A :=
+  fun st =>
+    let hc := cs_hc st in
+    let '(x, nid') := f (hc_next_id hc) in
+    (Accept x, st_set_hc (hc_set_next_id nid' hc) st).
+Definition c_subst_levels_cached (ps : list name) (us : list level) (e : cexpr)
+    : c_act cexpr :=
+  match ps with
+  | [] => c_ret e
+  | _ =>
+      if negb (ce_hlp e) || c_levels_are_params ps us then c_ret e
+      else
+        match ce_dag e with
+        | None => c_id_op (cm_subst_levels_id ps us e)
+        | Some eid =>
+            fun st =>
+              let bucket :=
+                match PositiveMap.find eid (cs_lsubst_cache st) with
+                | Some b => b
+                | None => []
+                end in
+              match c_lsubst_bucket_find ps us bucket with
+              | Some r => (Accept r, st)
+              | None =>
+                  let hc := cs_hc st in
+                  let '(r, nid') := cm_subst_levels_id ps us e (hc_next_id hc) in
+                  let bucket' := (ps, us, r) :: firstn 7 bucket in
+                  (Accept r,
+                   {| cs_whnf_cache        := cs_whnf_cache st;
+                      cs_infer_chk_cache   := cs_infer_chk_cache st;
+                      cs_infer_nochk_cache := cs_infer_nochk_cache st;
+                      cs_defeq_cache       := cs_defeq_cache st;
+                      cs_fail_cache        := cs_fail_cache st;
+                      cs_equiv             := cs_equiv st;
+                      cs_decl_cache        := cs_decl_cache st;
+                      cs_val_cache         := cs_val_cache st;
+                      cs_lsubst_cache      := PositiveMap.add eid bucket' (cs_lsubst_cache st);
+                      cs_ctx_trie          := cs_ctx_trie st;
+                      cs_next_ctx          := cs_next_ctx st;
+                      cs_hc                := hc_set_next_id nid' hc |})
+              end
+        end
+  end.
 Definition c_bind {A B} (m : c_act A) (f : A -> c_act B) : c_act B :=
   fun st =>
     let '(r, st') := m st in
@@ -867,46 +1716,57 @@ Definition c_bind {A B} (m : c_act A) (f : A -> c_act B) : c_act B :=
 Notation "x <-- a ;; b" := (c_bind a (fun x => b))
   (at level 100, a at next level, right associativity).
 
-Definition c_opt_alpha (budget : nat) (a b : option cexpr) : bool :=
+Definition c_opt_id_eqb (a b : option positive) : bool :=
   match a, b with
   | None, None => true
-  | Some x, Some y => fst (c_alpha budget x y)
+  | Some x, Some y => Pos.eqb x y
   | _, _ => false
   end.
 
-Fixpoint c_ctx_trie_find (ty : cexpr) (val : option cexpr)
-    (xs : list (cexpr * option cexpr * positive)) : option positive :=
+Fixpoint c_ctx_trie_find (ty_id : positive) (val_id : option positive)
+    (xs : list (positive * option positive * positive)) : option positive :=
   match xs with
   | [] => None
-  | (ty', val', nid) :: rest =>
-      if fst (c_alpha 512 ty ty') && c_opt_alpha 512 val val' then Some nid
-      else c_ctx_trie_find ty val rest
+  | (tid', vid', nid) :: rest =>
+      if Pos.eqb ty_id tid' && c_opt_id_eqb val_id vid' then Some nid
+      else c_ctx_trie_find ty_id val_id rest
   end.
 
 Definition c_push_binding (g : c_context) (ty : cexpr) (val : option cexpr)
     : c_act c_context :=
   fun st =>
+    let '(ty', ty_id, hc1) := hc_intern ty (cs_hc st) in
+    let '(val', val_id, hc2) :=
+      match val with
+      | None => (None, None, hc1)
+      | Some v => let '(v', vid, hc') := hc_intern v hc1 in (Some v', Some vid, hc')
+      end in
+    let st1 := st_set_hc hc2 st in
     let pid := cc_id g in
-    let edges := match cache_find pid (cs_ctx_trie st) with Some xs => xs | None => [] end in
-    match c_ctx_trie_find ty val edges with
+    let edges := match cache_find pid (cs_ctx_trie st1) with Some xs => xs | None => [] end in
+    match c_ctx_trie_find ty_id val_id edges with
     | Some nid =>
         (Accept {| cc_id    := nid;
-                   cc_bound := {| cb_type := ty; cb_value := val |} :: cc_bound g;
-                   cc_free  := cc_free g |}, st)
+                   cc_bound := {| cb_type := ty'; cb_value := val' |} :: cc_bound g;
+                   cc_free  := cc_free g |}, st1)
     | None =>
-        let nid := cs_next_ctx st in
-        let edges' := (ty, val, nid) :: firstn 7 edges in
+        let nid := cs_next_ctx st1 in
+        let edges' := (ty_id, val_id, nid) :: firstn 15 edges in
         (Accept {| cc_id    := nid;
-                   cc_bound := {| cb_type := ty; cb_value := val |} :: cc_bound g;
+                   cc_bound := {| cb_type := ty'; cb_value := val' |} :: cc_bound g;
                    cc_free  := cc_free g |},
-         {| cs_whnf_cache  := cs_whnf_cache st;
-            cs_infer_cache := cs_infer_cache st;
-            cs_defeq_cache := cs_defeq_cache st;
-            cs_fail_cache  := cs_fail_cache st;
-            cs_equiv       := cs_equiv st;
-            cs_decl_cache  := cs_decl_cache st;
-            cs_ctx_trie    := PositiveMap.add pid edges' (cs_ctx_trie st);
-            cs_next_ctx    := Pos.succ nid |})
+         {| cs_whnf_cache        := cs_whnf_cache st1;
+            cs_infer_chk_cache   := cs_infer_chk_cache st1;
+            cs_infer_nochk_cache := cs_infer_nochk_cache st1;
+            cs_defeq_cache       := cs_defeq_cache st1;
+            cs_fail_cache        := cs_fail_cache st1;
+            cs_equiv             := cs_equiv st1;
+            cs_decl_cache        := cs_decl_cache st1;
+            cs_val_cache         := cs_val_cache st1;
+            cs_lsubst_cache      := cs_lsubst_cache st1;
+            cs_ctx_trie          := PositiveMap.add pid edges' (cs_ctx_trie st1);
+            cs_next_ctx          := Pos.succ nid;
+            cs_hc                := cs_hc st1 |})
     end.
 
 Record c_methods : Type := {
@@ -957,18 +1817,176 @@ Variable bool_ready : bool.
 
 Let resolve (n : name) (_ : environment) : option declaration := lookup n.
 
-Definition c_compile_decl (d : declaration) : compiled_decl :=
-  let rules :=
+Fixpoint c_strip_lams (n : nat) (e : expr) : nat * expr :=
+  match e with
+  | ELam _ _ _ body => c_strip_lams (S n) body
+  | _ => (n, e)
+  end.
+
+Fixpoint c_strip_proj (e : expr) : expr :=
+  match e with
+  | EProj _ _ a | EMData a => c_strip_proj a
+  | _ => e
+  end.
+
+Fixpoint c_arg_bvar (depth : nat) (e : expr) : option nat :=
+  let e := c_strip_proj e in
+  match e with
+  | EBVar k => Some k
+  | _ =>
+      match depth with
+      | 0 => None
+      | S depth =>
+          let '(h, args) := split_app e in
+          match h with
+          | EConst fn _ =>
+              match lookup fn with
+              | Some fd =>
+                  match decl_value fd with
+                  | Some fval =>
+                      let '(fn_lams, fbody) := c_strip_lams 0 fval in
+                      match c_arg_bvar depth fbody with
+                      | Some fk =>
+                          if fk <? fn_lams then
+                            match nth_error args (fn_lams - 1 - fk) with
+                            | Some a => c_arg_bvar depth a
+                            | None => None
+                            end
+                          else None
+                      | None => None
+                      end
+                  | None => None
+                  end
+              | None => None
+              end
+          | _ => None
+          end
+      end
+  end.
+
+Definition c_direct_elim_arg (val : expr) : option (nat * nat) :=
+  let '(nlams, body) := c_strip_lams 0 val in
+  let '(head, args) := split_app body in
+  match head with
+  | EConst hn _ =>
+      match lookup hn with
+      | Some hd =>
+          match decl_kind_of hd with
+          | DRecursor info =>
+              let major_idx := rec_num_params info + rec_num_motives info +
+                               rec_num_minors info + rec_num_indices info in
+              match core_major_induct major_idx (decl_type hd) with
+              | Some owner =>
+                  match Accessor.core_inductive resolve env owner with
+                  | Some oinfo =>
+                      if negb (ind_is_rec oinfo) then
+                        match nth_error args major_idx with
+                        | Some arg =>
+                            match c_arg_bvar 2 arg with
+                            | Some k => if k <? nlams then Some (nlams, nlams - 1 - k) else None
+                            | None => None
+                            end
+                        | None => None
+                        end
+                      else None
+                  | None => None
+                  end
+              | None => None
+              end
+          | _ => None
+          end
+      | None => None
+      end
+  | _ => None
+  end.
+
+Fixpoint c_elim_arg_go (depth : nat) (val : expr) : option (nat * nat) :=
+  match c_direct_elim_arg val with
+  | Some res => Some res
+  | None =>
+      match depth with
+      | 0 => None
+      | S depth =>
+          let '(nlams, body) := c_strip_lams 0 val in
+          let '(head, args) := split_app body in
+          match head with
+          | EConst hn _ =>
+              match lookup hn with
+              | Some hd =>
+                  match decl_value hd with
+                  | Some hval =>
+                      match c_elim_arg_go depth hval with
+                      | Some (_, hidx) =>
+                          match nth_error args hidx with
+                          | Some arg =>
+                              match c_arg_bvar 2 arg with
+                              | Some k => if k <? nlams then Some (nlams, nlams - 1 - k) else None
+                              | None => None
+                              end
+                          | None => None
+                          end
+                      | None => None
+                      end
+                  | None => None
+                  end
+              | None => None
+              end
+          | _ => None
+          end
+      end
+  end.
+
+Definition c_elim_arg_of (val : expr) : option (nat * nat) :=
+  c_elim_arg_go 4 val.
+
+Fixpoint c_type_is_non_prop_sort (e : expr) : bool :=
+  match e with
+  | EPi _ _ _ body => c_type_is_non_prop_sort body
+  | ESort (LSucc _) => true
+  | _ => false
+  end.
+
+Fixpoint hc_compile_rules (rs : list recursor_rule) (hc : hc_store)
+    : list (name * nat * cexpr) * hc_store :=
+  match rs with
+  | [] => ([], hc)
+  | r :: rest =>
+      let '(rhs_c, hc1) := hc_of_expr nat_ready str_ready (rule_rhs r) hc in
+      let '(rest_c, hc2) := hc_compile_rules rest hc1 in
+      ((rule_ctor r, rule_nfields r, rhs_c) :: rest_c, hc2)
+  end.
+
+Definition c_compile_decl_hc (d : declaration) (hc : hc_store) : compiled_decl * hc_store :=
+  let '(rules, hc1) :=
+    match decl_kind_of d with
+    | DRecursor info => hc_compile_rules (rec_rules info) hc
+    | _ => ([], hc)
+    end in
+  let maj :=
     match decl_kind_of d with
     | DRecursor info =>
-        map (fun r => (rule_ctor r, rule_nfields r, c_of_expr nat_ready str_ready (rule_rhs r)))
-            (rec_rules info)
-    | _ => []
+        let major_index := rec_num_params info + rec_num_motives info +
+                           rec_num_minors info + rec_num_indices info in
+        core_major_induct major_index (decl_type d)
+    | _ => None
     end in
-  {| cd_decl  := d;
-     cd_type  := c_of_expr nat_ready str_ready (decl_type d);
-     cd_value := option_map (c_of_expr nat_ready str_ready) (decl_value d);
-     cd_rules := rules |}.
+  let elim_arg :=
+    match decl_kind_of d, decl_value d with
+    | DDefinition, Some val => c_elim_arg_of val
+    | _, _ => None
+    end in
+  let non_prop :=
+    match decl_kind_of d with
+    | DInductive _ => c_type_is_non_prop_sort (decl_type d)
+    | _ => false
+    end in
+  let ty_c := c_of_expr nat_ready str_ready (decl_type d) in
+  ({| cd_decl             := d;
+      cd_type             := ty_c;
+      cd_rules            := rules;
+      cd_major_induct     := maj;
+      cd_elim_arg         := elim_arg;
+      cd_is_non_prop_type := non_prop |}, hc1).
 
 Definition c_get_compiled (n : name) : c_act (option compiled_decl) :=
   fun st =>
@@ -981,16 +1999,20 @@ Definition c_get_compiled (n : name) : c_act (option compiled_decl) :=
             match lookup n with
             | None => (Accept None, st)
             | Some d =>
-                let cd := c_compile_decl d in
+                let '(cd, hc') := c_compile_decl_hc d (cs_hc st) in
                 let st' :=
-                  {| cs_whnf_cache  := cs_whnf_cache st;
-                     cs_infer_cache := cs_infer_cache st;
-                     cs_defeq_cache := cs_defeq_cache st;
-                     cs_fail_cache  := cs_fail_cache st;
-                     cs_equiv       := cs_equiv st;
-                     cs_decl_cache  := PositiveMap.add h ((n, cd) :: bucket) (cs_decl_cache st);
-                     cs_ctx_trie    := cs_ctx_trie st;
-                     cs_next_ctx    := cs_next_ctx st |} in
+                  {| cs_whnf_cache        := cs_whnf_cache st;
+                     cs_infer_chk_cache   := cs_infer_chk_cache st;
+                     cs_infer_nochk_cache := cs_infer_nochk_cache st;
+                     cs_defeq_cache       := cs_defeq_cache st;
+                     cs_fail_cache        := cs_fail_cache st;
+                     cs_equiv             := cs_equiv st;
+                     cs_decl_cache        := PositiveMap.add h ((n, cd) :: bucket) (cs_decl_cache st);
+                     cs_val_cache         := cs_val_cache st;
+                     cs_lsubst_cache      := cs_lsubst_cache st;
+                     cs_ctx_trie          := cs_ctx_trie st;
+                     cs_next_ctx          := cs_next_ctx st;
+                     cs_hc                := hc' |} in
                 (Accept (Some cd), st')
             end
         end
@@ -998,19 +2020,96 @@ Definition c_get_compiled (n : name) : c_act (option compiled_decl) :=
         match lookup n with
         | None => (Accept None, st)
         | Some d =>
-            let cd := c_compile_decl d in
+            let '(cd, hc') := c_compile_decl_hc d (cs_hc st) in
             let st' :=
-              {| cs_whnf_cache  := cs_whnf_cache st;
-                 cs_infer_cache := cs_infer_cache st;
-                 cs_defeq_cache := cs_defeq_cache st;
-                 cs_fail_cache  := cs_fail_cache st;
-                 cs_equiv       := cs_equiv st;
-                 cs_decl_cache  := PositiveMap.add h [(n, cd)] (cs_decl_cache st);
-                 cs_ctx_trie    := cs_ctx_trie st;
-                 cs_next_ctx    := cs_next_ctx st |} in
+              {| cs_whnf_cache        := cs_whnf_cache st;
+                 cs_infer_chk_cache   := cs_infer_chk_cache st;
+                 cs_infer_nochk_cache := cs_infer_nochk_cache st;
+                 cs_defeq_cache       := cs_defeq_cache st;
+                 cs_fail_cache        := cs_fail_cache st;
+                 cs_equiv             := cs_equiv st;
+                 cs_decl_cache        := PositiveMap.add h [(n, cd)] (cs_decl_cache st);
+                 cs_val_cache         := cs_val_cache st;
+                 cs_lsubst_cache      := cs_lsubst_cache st;
+                 cs_ctx_trie          := cs_ctx_trie st;
+                 cs_next_ctx          := cs_next_ctx st;
+                 cs_hc                := hc' |} in
             (Accept (Some cd), st')
         end
     end.
+
+Definition c_get_compiled_val (d : declaration) : c_act (option cexpr) :=
+  match decl_value d with
+  | None => c_ret None
+  | Some v =>
+      fun st =>
+        let n := decl_name d in
+        let h := hash_name n in
+        match cache_find h (cs_val_cache st) with
+        | Some bucket =>
+            match c_val_bucket_find n bucket with
+            | Some vc => (Accept (Some vc), st)
+            | None =>
+                let '(vc, hc') := hc_of_expr nat_ready str_ready v (cs_hc st) in
+                let st' :=
+                  {| cs_whnf_cache        := cs_whnf_cache st;
+                     cs_infer_chk_cache   := cs_infer_chk_cache st;
+                     cs_infer_nochk_cache := cs_infer_nochk_cache st;
+                     cs_defeq_cache       := cs_defeq_cache st;
+                     cs_fail_cache        := cs_fail_cache st;
+                     cs_equiv             := cs_equiv st;
+                     cs_decl_cache        := cs_decl_cache st;
+                     cs_val_cache         := PositiveMap.add h ((n, vc) :: bucket) (cs_val_cache st);
+                     cs_lsubst_cache      := cs_lsubst_cache st;
+                     cs_ctx_trie          := cs_ctx_trie st;
+                     cs_next_ctx          := cs_next_ctx st;
+                     cs_hc                := hc' |} in
+                (Accept (Some vc), st')
+            end
+        | None =>
+            let '(vc, hc') := hc_of_expr nat_ready str_ready v (cs_hc st) in
+            let st' :=
+              {| cs_whnf_cache        := cs_whnf_cache st;
+                 cs_infer_chk_cache   := cs_infer_chk_cache st;
+                 cs_infer_nochk_cache := cs_infer_nochk_cache st;
+                 cs_defeq_cache       := cs_defeq_cache st;
+                 cs_fail_cache        := cs_fail_cache st;
+                 cs_equiv             := cs_equiv st;
+                 cs_decl_cache        := cs_decl_cache st;
+                 cs_val_cache         := PositiveMap.add h [(n, vc)] (cs_val_cache st);
+                 cs_lsubst_cache      := cs_lsubst_cache st;
+                 cs_ctx_trie          := cs_ctx_trie st;
+                 cs_next_ctx          := cs_next_ctx st;
+                 cs_hc                := hc' |} in
+            (Accept (Some vc), st')
+        end
+  end.
+
+Definition c_should_cache_whnf (g : c_context) (e : cexpr) : bool :=
+  match e with
+  | CBVar _ _ | CSort _ _ | CMVar _ _ | CPi _ _ _ _ _ | CLit _ _ | CLam _ _ _ _ _ => false
+  | CFVar _ n =>
+      match c_find_free n (cc_free g) with
+      | Some b => match cb_value b with Some _ => true | None => false end
+      | None => false
+      end
+  | CConst _ _ _ | CApp _ _ _ =>
+      match fst (c_spine e []) with
+      | CConst _ n _ =>
+          match lookup n with
+          | Some d =>
+              match decl_kind_of d with
+              | DInductive _ | DAssumption | DOpaque => false
+              | DConstructor _ =>
+                  name_eqb n core_zero_name || name_eqb n core_succ_name
+              | _ => true
+              end
+          | None => false
+          end
+      | _ => true
+      end
+  | _ => true
+  end.
 
 Definition c_get_constant (ps : list name) (n : name) (us : list level)
     : c_act compiled_decl :=
@@ -1030,21 +2129,28 @@ Definition c_get_constant (ps : list name) (n : name) (us : list level)
       end
   end.
 
+Definition c_unfold_compiled (cd : compiled_decl) (us : list level) (args : list cexpr)
+    : c_act (option cexpr) :=
+  let d := cd_decl cd in
+  match decl_kind_of d with
+  | DDefinition | DTheorem | DPrimitive _ =>
+      val_opt <-- c_get_compiled_val d ;;
+      match val_opt with
+      | Some value =>
+          inst <-- c_subst_levels_cached (decl_params d) us value ;;
+          res <-- c_id_op (cm_beta_id inst args) ;;
+          c_ret (Some res)
+      | None => c_pure (Reject MalformedDeclaration)
+      end
+  | _ => c_ret None
+  end.
+
 Definition c_unfold (ps : list name) (e : cexpr) : c_act (option cexpr) :=
   let '(head, args) := c_spine e [] in
   match head with
   | CConst _ n us =>
       cd <-- c_get_constant ps n us ;;
-      let d := cd_decl cd in
-      match decl_kind_of d with
-      | DDefinition | DTheorem | DPrimitive _ =>
-          match cd_value cd with
-          | Some value =>
-              c_ret (Some (c_beta (c_subst_levels (decl_params d) us value) args))
-          | None => c_pure (Reject MalformedDeclaration)
-          end
-      | _ => c_ret None
-      end
+      c_unfold_compiled cd us args
   | _ => c_ret None
   end.
 
@@ -1073,15 +2179,32 @@ Definition c_delta_sides (t s : cexpr) : bool * bool :=
   | _, _ => (true, true)
   end.
 
+Fixpoint c_occurs_bounded (fuel target : nat) (e : expr) : bool :=
+  match fuel with
+  | 0 => true
+  | S fuel =>
+      match e with
+      | EBVar i => Nat.eqb i target
+      | EApp f a => c_occurs_bounded fuel target f || c_occurs_bounded fuel target a
+      | ELam _ _ d b | EPi _ _ d b =>
+          c_occurs_bounded fuel target d || c_occurs_bounded fuel (S target) b
+      | ELet _ t v b _ =>
+          c_occurs_bounded fuel target t || c_occurs_bounded fuel target v ||
+          c_occurs_bounded fuel (S target) b
+      | EProj _ _ a | EMData a => c_occurs_bounded fuel target a
+      | _ => false
+      end
+  end.
+
 Definition c_erasing_delta (e : cexpr) : bool :=
   let '(head, args) := c_spine e [] in
   match head, args with
   | CConst _ n _, _ :: _ =>
       match lookup n with
       | Some d =>
-          match decl_value d with
-          | Some (ELam _ _ _ body) => negb (core_occurs 0 body)
-          | _ => false
+          match decl_kind_of d, decl_value d with
+          | DDefinition, Some (ELam _ _ _ body) => negb (c_occurs_bounded 32 0 body)
+          | _, _ => false
           end
       | None => false
       end
@@ -1168,7 +2291,9 @@ Definition c_apply_type (rec : c_methods) (g : c_context) : cexpr -> list cexpr 
     | arg :: args =>
         ty <-- cm_whnf rec g ty ;;
         match ty with
-        | CPi _ _ _ _ body => go (c_instantiate body arg) args
+        | CPi _ _ _ _ body =>
+            ty' <-- c_id_op (cm_instantiate_id body arg) ;;
+            go ty' args
         | _ => c_pure (Reject ExpectedPi)
         end
     end.
@@ -1193,7 +2318,7 @@ Fixpoint c_projection_field (rec : c_methods) (fuel : nat) (g : c_context)
   | CPi _ _ _ domain body =>
       let verify_prop := fun (_ : unit) =>
         sort <-- cm_sort_of rec g domain ;;
-        is_prop <-- c_pure (level_equiv fuel sort LZero) ;;
+        is_prop <-- c_pure (c_is_prop_level fuel sort) ;;
         c_pure (require is_prop TypeMismatch) in
       match skip with
       | 0 =>
@@ -1201,8 +2326,9 @@ Fixpoint c_projection_field (rec : c_methods) (fuel : nat) (g : c_context)
           c_ret domain
       | S skip =>
           _ <-- (if prop && c_occurs 0 body then verify_prop tt else c_ret tt) ;;
-          c_projection_field rec fuel g owner value prop skip (S index)
-            (c_instantiate body (mk_cproj owner index value))
+          p <-- c_id_op (fun nid => (c_tag_dag nid (mk_cproj owner index value), Pos.succ nid)) ;;
+          ty' <-- c_id_op (cm_instantiate_id body p) ;;
+          c_projection_field rec fuel g owner value prop skip (S index) ty'
       end
   | _ => c_pure (Reject ExpectedPi)
   end.
@@ -1227,8 +2353,8 @@ Definition c_infer_projection (rec : c_methods) (fuel : nat) (g : c_context)
               match decl_kind_of d with
               | DConstructor c =>
                   _ <-- c_pure (require (index <? ctor_num_fields c) TypeMismatch) ;;
-                  ty <-- c_apply_type rec g (c_subst_levels (decl_params d) us (cd_type cd))
-                           (firstn (ind_num_params info) args) ;;
+                  ty0 <-- c_subst_levels_cached (decl_params d) us (cd_type cd) ;;
+                  ty <-- c_apply_type rec g ty0 (firstn (ind_num_params info) args) ;;
                   u <-- cm_sort_of rec g st ;;
                   c_projection_field rec fuel g owner value (negb (core_level_positive u))
                     index 0 ty
@@ -1340,7 +2466,7 @@ Definition c_to_constructor (rec : c_methods) (fuel : nat) (g : c_context)
             | Some candidate =>
                 if k_rule then
                   sort <-- cm_sort_of rec g ty ;;
-                  prop <-- c_pure (level_equiv fuel sort LZero) ;;
+                  prop <-- c_pure (c_is_prop_level fuel sort) ;;
                   if prop then
                     ct <-- cm_infer rec g candidate ;;
                     ok <-- cm_defeq rec g ty ct ;;
@@ -1373,7 +2499,7 @@ Definition c_reduce_recursor_compiled (rec : c_methods) (fuel : nat) (g : c_cont
       match nth_error args major_index with
       | None => c_ret None
       | Some major =>
-          match core_major_induct major_index (decl_type d) with
+          match cd_major_induct cd with
           | None => c_pure (Reject MalformedDeclaration)
           | Some owner =>
               major <-- c_to_constructor rec fuel g owner (rec_k info) major ;;
@@ -1388,12 +2514,13 @@ Definition c_reduce_recursor_compiled (rec : c_methods) (fuel : nat) (g : c_cont
                         Nat.eqb nfields (ctor_num_fields ci) &&
                         Nat.eqb (List.length us) (List.length (decl_params d)))
                       then c_ret None else
-                      let rhs_inst := c_subst_levels (decl_params d) us rhs_c in
+                      rhs_inst <-- c_subst_levels_cached (decl_params d) us rhs_c ;;
                       let new_args :=
                         List.app (firstn first_index args)
                           (List.app (skipn (ctor_num_params ci) fields)
                             (skipn (S major_index) args)) in
-                      c_ret (Some (c_beta rhs_inst new_args))
+                      res <-- c_id_op (cm_beta_id rhs_inst new_args) ;;
+                      c_ret (Some res)
                   | _, _ => c_ret None
                   end
               | _ => c_ret None
@@ -1453,7 +2580,8 @@ Definition c_reduce_quotient_parts (rec : c_methods) (g : c_context)
               | Some cd =>
                   match decl_kind_of cd with
                   | DQuotient QCtor =>
-                      c_ret (Some (c_apps (mk_capp fn representative) (skipn (S index) args)))
+                      res <-- c_id_op (cm_apps_id fn (representative :: skipn (S index) args)) ;;
+                      c_ret (Some res)
                   | _ => c_ret None
                   end
               | None => c_ret None
@@ -1487,7 +2615,7 @@ Fixpoint c_infer_step (rec : c_methods) (fuel : nat) (ps : list name)
     match e with
     | CBVar _ i =>
         match nth_error (cc_bound g) i with
-        | Some b => c_ret (c_lift (S i) 0 (cb_type b))
+        | Some b => c_id_op (cm_lift_id (S i) 0 (cb_type b))
         | None => c_pure (Reject LooseBoundVariable)
         end
     | CFVar _ n =>
@@ -1496,10 +2624,12 @@ Fixpoint c_infer_step (rec : c_methods) (fuel : nat) (ps : list name)
         | None => c_pure (Reject UnknownFreeVariable)
         end
     | CMVar _ _ => c_pure (Reject MetaVariable)
-    | CSort _ u => _ <-- c_pure (check_level ps u) ;; c_ret (mk_csort (LSucc u))
+    | CSort _ u =>
+        _ <-- c_pure (check_level ps u) ;;
+        c_ret (mk_csort (LSucc u))
     | CConst _ n us =>
         cd <-- c_get_constant ps n us ;;
-        c_ret (c_subst_levels (decl_params (cd_decl cd)) us (cd_type cd))
+        c_subst_levels_cached (decl_params (cd_decl cd)) us (cd_type cd)
     | CApp _ f a =>
         ft <-- c_infer_step rec fuel ps checking g f ;;
         ft <-- cm_whnf rec g ft ;;
@@ -1510,7 +2640,7 @@ Fixpoint c_infer_step (rec : c_methods) (fuel : nat) (ps : list name)
               ok <-- cm_app_type_defeq rec g a domain arg_type ;;
               c_pure (require ok TypeMismatch)
               else c_ret tt) ;;
-            c_ret (c_instantiate body a)
+            c_id_op (cm_instantiate_id body a)
         | _ => c_pure (Reject ExpectedPi)
         end
     | CLam _ n bi domain body =>
@@ -1521,7 +2651,7 @@ Fixpoint c_infer_step (rec : c_methods) (fuel : nat) (ps : list name)
           else c_ret tt) ;;
         gb <-- c_push_binding g domain None ;;
         bt <-- c_infer_step rec fuel ps checking gb body ;;
-        c_ret (mk_cpi n bi domain bt)
+        c_id_op (fun nid => (c_tag_dag nid (mk_cpi n bi domain bt), Pos.succ nid))
     | CPi _ _ _ domain body =>
         dt <-- c_infer_step rec fuel ps checking g domain ;;
         dt <-- cm_whnf rec g dt ;;
@@ -1542,7 +2672,7 @@ Fixpoint c_infer_step (rec : c_methods) (fuel : nat) (ps : list name)
           else c_ret tt) ;;
         gb <-- c_push_binding g ty (Some value) ;;
         bt <-- c_infer_step rec fuel ps checking gb body ;;
-        c_ret (c_instantiate bt value)
+        c_id_op (cm_instantiate_id bt value)
     | CMData _ body => c_infer_step rec fuel ps checking g body
     | CLit _ (LitNat _) =>
         if nat_ready then c_ret c_core_nat
@@ -1561,22 +2691,18 @@ Fixpoint c_infer_step (rec : c_methods) (fuel : nat) (ps : list name)
   fun st =>
     if negb (c_should_cache_infer e) then compute st
     else
-      let cid := cc_id g in
-      let h := chash_mix (if checking then 149%positive else 151%positive)
-                 (chash_mix cid (ce_hash e)) in
-      match c_infer_find_h h checking cid e st with
-      | Some ty => (Accept ty, st)
+      let '(_, eid, hc1) := hc_intern e (cs_hc st) in
+      let st1 := st_set_hc hc1 st in
+      let cid := if c_is_closed_no_fvar e then 1%positive else cc_id g in
+      match c_infer_find checking cid eid st1 with
+      | Some ty => (Accept ty, st1)
       | None =>
-          let '(res, st') := compute st in
+          let '(res, st') := compute st1 in
           match res with
-          | Accept ty => (Accept ty, c_infer_put_h h checking cid e ty st')
+          | Accept ty => (Accept ty, c_infer_put checking cid eid ty st')
           | other => (other, st')
           end
       end.
-
-(* O(1) exact external-local check using precomputed cm_hfv and cm_lbr *)
-Definition c_is_closed_no_fvar (e : cexpr) : bool :=
-  negb (ce_hfv e) && Nat.eqb (ce_lbr e) 0.
 
 Definition c_nat_probe_allowed (mode : reduction_mode) (t s : cexpr) : bool :=
   match mode with
@@ -1596,7 +2722,9 @@ Definition c_whnf_core_step (rec : c_methods) (fuel : nat) (ps : list name)
   | CApp _ _ _ =>
       let '(head, args) := c_spine e [] in
       match head with
-      | CLam _ _ _ _ _ => cm_whnf_core rec cheap g (c_beta head args)
+      | CLam _ _ _ _ _ =>
+          red <-- c_id_op (cm_beta_id head args) ;;
+          cm_whnf_core rec cheap g red
       | CConst _ n us =>
           cd <-- c_get_constant ps n us ;;
           match decl_kind_of (cd_decl cd) with
@@ -1617,9 +2745,11 @@ Definition c_whnf_core_step (rec : c_methods) (fuel : nat) (ps : list name)
       | _ =>
           fn <-- cm_whnf_core rec cheap g head ;;
           match fn with
-          | CLam _ _ _ _ _ => cm_whnf_core rec cheap g (c_beta fn args)
+          | CLam _ _ _ _ _ =>
+              red <-- c_id_op (cm_beta_id fn args) ;;
+              cm_whnf_core rec cheap g red
           | _ =>
-              let rebuilt := c_apps fn args in
+              rebuilt <-- c_id_op (cm_apps_id fn args) ;;
               quot <-- c_reduce_quotient rec g rebuilt ;;
               step <-- match quot with Some value => c_ret (Some value)
                        | None => c_reduce_recursor rec fuel g rebuilt end ;;
@@ -1629,7 +2759,10 @@ Definition c_whnf_core_step (rec : c_methods) (fuel : nat) (ps : list name)
               end
           end
       end
-  | CLet _ _ _ value body _ => cm_whnf_core rec cheap g (c_instantiate body value)
+  | CLet _ _ _ value body _ =>
+      v' <-- c_hc_op (hc_intern_ce value) ;;
+      red <-- c_id_op (cm_instantiate_id body v') ;;
+      cm_whnf_core rec cheap g red
   | CMData _ body => cm_whnf_core rec cheap g body
   | CBVar _ i =>
       match nth_error (cc_bound g) i with
@@ -1637,7 +2770,9 @@ Definition c_whnf_core_step (rec : c_methods) (fuel : nat) (ps : list name)
       | Some b =>
           match cb_value b with
           | None => c_ret e
-          | Some v => cm_whnf_core rec cheap g (c_lift (S i) 0 v)
+          | Some v =>
+              red <-- c_id_op (cm_lift_id (S i) 0 v) ;;
+              cm_whnf_core rec cheap g red
           end
       end
   | CFVar _ n =>
@@ -1694,18 +2829,14 @@ Inductive c_add_step_res :=
 Definition c_nat_add_one_step (rec : c_methods) (fuel : nat) (ps : list name)
     (g : c_context) (cur : cexpr) (acc : N) : c_act c_add_step_res :=
   fun st =>
-    let cached_opt :=
-      match cur with
-      | CConst _ _ _ =>
-          let cid := cc_id g in
-          c_whnf_find_h (chash_mix cid (ce_hash cur)) cid cur st
-      | _ => None
-      end in
-    match cached_opt with
+    let cid := cc_id g in
+    let '(_, cur_id, hc1) := hc_intern cur (cs_hc st) in
+    let st1 := st_set_hc hc1 st in
+    match c_whnf_find cid cur_id st1 with
     | Some cached =>
         match c_nat_value cached with
-        | Some na => (Accept (CAddDone (N.add na acc)), st)
-        | None => (Accept CAddFallback, st)
+        | Some na => (Accept (CAddDone (N.add na acc)), st1)
+        | None => (Accept CAddFallback, st1)
         end
     | None =>
         (cur' <-- c_whnf_core_step rec fuel ps false g cur ;;
@@ -1739,7 +2870,7 @@ Definition c_nat_add_one_step (rec : c_methods) (fuel : nat) (ps : list name)
                      end
                  end
              end
-         end) st
+         end) st1
     end.
 
 Fixpoint c_nat_add_inner (inner : nat) (rec : c_methods) (fuel : nat) (ps : list name)
@@ -1774,42 +2905,95 @@ Inductive c_whnf_round :=
 Definition c_whnf_round_step (rec : c_methods) (fuel : nat) (ps : list name)
     (g : c_context) (e : cexpr) : c_act c_whnf_round :=
   reduced <-- c_whnf_core_step rec fuel ps false g e ;;
-  match reduced with
-  | CConst _ n _ =>
-      if name_eqb n core_zero_name && nat_ready
-      then c_ret (CWhnfDone (mk_cnat 0%N))
+  let '(head, args) := c_spine reduced [] in
+  match head with
+  | CConst _ n us =>
+      if name_eqb n core_reduce_bool_name || name_eqb n core_reduce_nat_name then
+        c_pure (Decline UnsupportedExpression)
       else
-        unfolded <-- c_unfold ps reduced ;;
-        c_ret (match unfolded with Some v => CWhnfContinue v | None => CWhnfDone reduced end)
-  | _ =>
-      nat_hook <-- c_pure (c_reduce_native reduced) ;;
-      match nat_hook with
-      | Some value => c_ret (CWhnfDone value)
-      | None =>
-          add_fast <--
-            (match c_is_nat_add reduced with
-             | Some (a, b) =>
-                 if c_is_closed_no_fvar a && negb (c_is_non_let_local g b) && nat_ready then
-                   bv <-- cm_whnf rec g b ;;
-                   match c_nat_value bv with
-                   | Some nb => c_nat_add_outer c_nat_add_outer_limit rec fuel ps g a nb
-                   | None => c_ret None
-                   end
-                 else c_ret None
-             | None => c_ret None
-             end) ;;
-          match add_fast with
+      cd <-- c_get_constant ps n us ;;
+      match decl_kind_of (cd_decl cd) with
+      | DConstructor _ =>
+          match us, args with
+          | [], [] =>
+              if name_eqb n core_zero_name && nat_ready then
+                c_ret (CWhnfDone (mk_cnat 0%N))
+              else c_ret (CWhnfDone reduced)
+          | [], [a] =>
+              if name_eqb n core_succ_name && nat_ready && negb (c_is_non_let_local g a) then
+                a' <-- cm_whnf rec g a ;;
+                match c_nat_value a' with
+                | Some av => c_ret (CWhnfDone (mk_cnat (N.succ av)))
+                | None => c_ret (CWhnfDone reduced)
+                end
+              else c_ret (CWhnfDone reduced)
+          | _, _ => c_ret (CWhnfDone reduced)
+          end
+      | DPrimitive op =>
+          fast <--
+            match us, op, args with
+            | [], PNatPred, [a] =>
+                if nat_ready && negb (c_is_non_let_local g a) then
+                  a' <-- cm_whnf rec g a ;;
+                  match c_nat_value a' with
+                  | Some av => c_ret (Some (mk_cnat (N.pred av)))
+                  | None => c_ret None
+                  end
+                else c_ret None
+            | [], PNatAdd, [a; b] =>
+                if nat_ready then
+                  add_f <--
+                    (if c_is_closed_no_fvar a && negb (c_is_non_let_local g b) then
+                       bv <-- cm_whnf rec g b ;;
+                       match c_nat_value bv with
+                       | Some nb => c_nat_add_outer c_nat_add_outer_limit rec fuel ps g a nb
+                       | None => c_ret None
+                       end
+                     else c_ret None) ;;
+                  match add_f with
+                  | Some v => c_ret (Some v)
+                  | None =>
+                      if c_is_non_let_local g a || c_is_non_let_local g b then c_ret None else
+                      a' <-- cm_whnf rec g a ;;
+                      match c_nat_value a' with
+                      | Some av =>
+                          b' <-- cm_whnf rec g b ;;
+                          match c_nat_value b' with
+                          | Some bv => c_ret (Some (mk_cnat (N.add av bv)))
+                          | None => c_ret None
+                          end
+                      | None => c_ret None
+                      end
+                  end
+                else c_ret None
+            | [], PNatBitwise, _ => c_ret None
+            | [], _, [a; b] =>
+                if nat_ready && negb (c_is_non_let_local g a || c_is_non_let_local g b) then
+                  a' <-- cm_whnf rec g a ;;
+                  match c_nat_value a' with
+                  | Some av =>
+                      b' <-- cm_whnf rec g b ;;
+                      match c_nat_value b' with
+                      | Some bv => c_pure (c_binary_nat fuel op av bv)
+                      | None => c_ret None
+                      end
+                  | None => c_ret None
+                  end
+                else c_ret None
+            | _, _, _ => c_ret None
+            end ;;
+          match fast with
           | Some value => c_ret (CWhnfDone value)
           | None =>
-              native <-- c_reduce_nat rec fuel g reduced ;;
-              match native with
-              | Some value => c_ret (CWhnfDone value)
-              | None =>
-                  unfolded <-- c_unfold ps reduced ;;
-                  c_ret (match unfolded with Some v => CWhnfContinue v | None => CWhnfDone reduced end)
-              end
+              unfolded <-- c_unfold_compiled cd us args ;;
+              c_ret (match unfolded with Some v => CWhnfContinue v | None => CWhnfDone reduced end)
           end
+      | DDefinition | DTheorem =>
+          unfolded <-- c_unfold_compiled cd us args ;;
+          c_ret (match unfolded with Some v => CWhnfContinue v | None => CWhnfDone reduced end)
+      | _ => c_ret (CWhnfDone reduced)
       end
+  | _ => c_ret (CWhnfDone reduced)
   end.
 
 Fixpoint c_whnf_loop_aux (rounds : nat) (rec : c_methods) (fuel : nat) (ps : list name)
@@ -1830,14 +3014,15 @@ Definition c_whnf_loop (rounds : nat) (rec : c_methods) (fuel : nat) (ps : list 
     if negb (c_should_cache_whnf g e) then
       c_whnf_loop_aux rounds rec fuel ps g e st
     else
-      let cid := cc_id g in
-      let h := chash_mix cid (ce_hash e) in
-      match c_whnf_find_h h cid e st with
-      | Some r => (Accept r, st)
+      let '(_, eid, hc1) := hc_intern e (cs_hc st) in
+      let st1 := st_set_hc hc1 st in
+      let cid := if c_is_closed_no_fvar e then 1%positive else cc_id g in
+      match c_whnf_find cid eid st1 with
+      | Some r => (Accept r, st1)
       | None =>
-          let '(res, st') := c_whnf_loop_aux rounds rec fuel ps g e st in
+          let '(res, st') := c_whnf_loop_aux rounds rec fuel ps g e st1 in
           match res with
-          | Accept r => (Accept r, c_whnf_put_h h cid e r st')
+          | Accept r => (Accept r, c_whnf_put cid eid r st')
           | other => (other, st')
           end
       end.
@@ -1851,7 +3036,9 @@ Definition c_eta_compare (rec : c_methods) (g : c_context)
       ok <-- cm_defeq rec g domain domain' ;;
       if ok then
         gb <-- c_push_binding g domain None ;;
-        cm_defeq rec gb body (mk_capp (c_lift 1 0 other) (mk_cbvar 0))
+        o1 <-- c_id_op (cm_lift_id 1 0 other) ;;
+        app0 <-- c_id_op (fun nid => (c_tag_dag nid (mk_capp o1 (mk_cbvar 0)), Pos.succ nid)) ;;
+        cm_defeq rec gb body app0
       else c_ret false
   | _ => c_ret false
   end.
@@ -1895,17 +3082,20 @@ Definition c_delta_congruent (rec : c_methods) (fuel : nat) (g : c_context)
         match effective_hints dt, effective_hints ds with
         | HintRegular ht, HintRegular hs =>
             if N.eqb ht hs && negb (c_erasing_delta t || c_erasing_delta s) then
-              let cid := cc_id g in
-              let '(h1, h2, hpair) := c_defeq_hashes cid t s in
-              if c_fail_mem_h hpair cid t s st then (Accept false, st)
+              let '(_, id1, hc1) := hc_intern t (cs_hc st) in
+              let '(_, id2, hc2) := hc_intern s hc1 in
+              let st1 := st_set_hc hc2 st in
+              let cid := if c_is_closed_no_fvar t && c_is_closed_no_fvar s then 1%positive else cc_id g in
+              let '(lo, hi) := c_defeq_order id1 id2 in
+              if c_fail_mem cid lo hi st1 then (Accept false, st1)
               else
-                match c_defeq_find_h h1 h2 hpair cid t s st with
-                | Some true => (Accept true, st)
+                match c_defeq_find cid lo hi st1 with
+                | Some true => (Accept true, st1)
                 | _ =>
-                    let '(res, st') := c_congruent_apps rec fuel g t s st in
+                    let '(res, st') := c_congruent_apps rec fuel g t s st1 in
                     match res with
-                    | Accept true => (Accept true, c_defeq_put_h h1 h2 hpair cid t s true st')
-                    | Accept false => (Accept false, c_fail_put_h hpair cid t s st')
+                    | Accept true => (Accept true, c_defeq_put cid lo hi true st')
+                    | Accept false => (Accept false, c_fail_put cid lo hi st')
                     | other => (other, st')
                     end
                 end
@@ -2037,13 +3227,7 @@ Definition c_compare_after_whnf (rec : c_methods) (fuel : nat) (g : c_context)
         gb <-- c_push_binding g a None ;;
         cm_defeq rec gb b d
       else c_ret false
-  | _, _ =>
-      tt <-- cm_infer rec g t ;;
-      sort <-- cm_sort_of rec g tt ;;
-      is_prop <-- c_pure (level_equiv fuel sort LZero) ;;
-      if is_prop then
-        st <-- cm_infer rec g s ;; cm_defeq rec g tt st
-      else c_compare_fallback rec fuel g t s
+  | _, _ => c_compare_fallback rec fuel g t s
   end.
 
 Definition c_quick (rec : c_methods) (fuel : nat) (g : c_context)
@@ -2069,8 +3253,20 @@ Definition c_quick (rec : c_methods) (fuel : nat) (g : c_context)
 Definition c_proof_irrel (rec : c_methods) (fuel : nat) (g : c_context)
     (t s : cexpr) : c_act (option bool) :=
   ty <-- cm_infer rec g t ;;
+  non_prop <--
+    match fst (c_spine ty []) with
+    | CConst _ n _ =>
+        cd_opt <-- c_get_compiled n ;;
+        match cd_opt with
+        | Some cd => c_ret (cd_is_non_prop_type cd)
+        | None => c_ret false
+        end
+    | CSort _ _ => c_ret true
+    | _ => c_ret false
+    end ;;
+  if non_prop then c_ret None else
   sort <-- cm_sort_of rec g ty ;;
-  is_prop <-- c_pure (level_equiv fuel sort LZero) ;;
+  is_prop <-- c_pure (c_is_prop_level fuel sort) ;;
   if is_prop then
     sty <-- cm_infer rec g s ;;
     ok <-- cm_defeq rec g ty sty ;; c_ret (Some ok)
@@ -2126,6 +3322,59 @@ Definition c_nat_congr_worth_trying (t s : cexpr) : bool :=
   | _, _ => false
   end.
 
+Definition c_scrutinee_ready (other_hints : option reducibility_hints) (scr : cexpr) : c_act bool :=
+  match scr with
+  | CLit _ _ => c_ret true
+  | _ =>
+      match fst (c_spine scr []) with
+      | CConst _ cn _ =>
+          cd_opt <-- c_get_compiled cn ;;
+          match cd_opt with
+          | Some cd =>
+              let d := cd_decl cd in
+              match decl_kind_of d with
+              | DConstructor _ => c_ret true
+              | DDefinition | DTheorem | DPrimitive _ =>
+                  match other_hints with
+                  | Some oh => c_ret (hints_lt (effective_hints d) oh)
+                  | None =>
+                      match cd_elim_arg cd with
+                      | Some _ => c_ret true
+                      | None => c_ret false
+                      end
+                  end
+              | _ => c_ret false
+              end
+          | None => c_ret false
+          end
+      | _ => c_ret false
+      end
+  end.
+
+Definition c_is_ready_branch_elim (other_hints : option reducibility_hints) (e : cexpr) : c_act bool :=
+  let '(head, args) := c_spine e [] in
+  match head with
+  | CConst _ n us =>
+      cd_opt <-- c_get_compiled n ;;
+      match cd_opt with
+      | Some cd =>
+          let d := cd_decl cd in
+          match cd_elim_arg cd with
+          | Some (arity, idx) =>
+              if Nat.eqb (List.length (decl_params d)) (List.length us) &&
+                 (arity <=? List.length args) then
+                match nth_error args idx with
+                | Some scr => c_scrutinee_ready other_hints scr
+                | None => c_ret false
+                end
+              else c_ret false
+          | None => c_ret false
+          end
+      | None => c_ret false
+      end
+  | _ => c_ret false
+  end.
+
 Fixpoint c_lazy_delta (rounds : nat) (rec : c_methods) (fuel : nat)
     (ps : list name) (g : c_context) (t s : cexpr) : c_act c_conversion_progress :=
   match rounds with
@@ -2139,6 +3388,26 @@ Fixpoint c_lazy_delta (rounds : nat) (rec : c_methods) (fuel : nat)
         match offset with
         | Some ok => c_ret (CConversionDone ok)
         | None =>
+          br_t <-- c_is_ready_branch_elim None t ;;
+          if br_t then
+            td <-- c_unfold ps t ;;
+            match td with
+            | Some e =>
+                tn <-- cm_whnf_core rec true g e ;;
+                c_lazy_delta rounds rec fuel ps g tn s
+            | None => c_ret (CConversionStuck t s)
+            end
+          else
+          br_s <-- c_is_ready_branch_elim None s ;;
+          if br_s then
+            sd <-- c_unfold ps s ;;
+            match sd with
+            | Some e =>
+                sn <-- cm_whnf_core rec true g e ;;
+                c_lazy_delta rounds rec fuel ps g t sn
+            | None => c_ret (CConversionStuck t s)
+            end
+          else
           let left_nat := c_nat_probe_head t in
           let right_nat := c_nat_probe_head s in
           let try_congr :=
@@ -2151,12 +3420,48 @@ Fixpoint c_lazy_delta (rounds : nat) (rec : c_methods) (fuel : nat)
           match projected with
           | Some (tn, sn) => c_lazy_delta rounds rec fuel ps g tn sn
           | None =>
+            let dt_opt := c_delta_info t in
+            let ds_opt := c_delta_info s in
             let '(unfold_left, unfold_right) := c_delta_sides t s in
             let both_delta :=
-              match c_delta_info t, c_delta_info s with
+              match dt_opt, ds_opt with
               | Some _, Some _ => true
               | _, _ => false
               end in
+            br_lt <--
+              match dt_opt, ds_opt with
+              | Some dt, Some ds =>
+                  if hints_lt (effective_hints dt) (effective_hints ds)
+                  then c_is_ready_branch_elim (Some (effective_hints ds)) t
+                  else c_ret false
+              | _, _ => c_ret false
+              end ;;
+            if br_lt then
+              td <-- c_unfold ps t ;;
+              match td with
+              | Some e =>
+                  tn <-- cm_whnf_core rec true g e ;;
+                  c_lazy_delta rounds rec fuel ps g tn s
+              | None => c_ret (CConversionStuck t s)
+              end
+            else
+            br_rt <--
+              match dt_opt, ds_opt with
+              | Some dt, Some ds =>
+                  if hints_lt (effective_hints ds) (effective_hints dt)
+                  then c_is_ready_branch_elim (Some (effective_hints dt)) s
+                  else c_ret false
+              | _, _ => c_ret false
+              end ;;
+            if br_rt then
+              sd <-- c_unfold ps s ;;
+              match sd with
+              | Some e =>
+                  sn <-- cm_whnf_core rec true g e ;;
+                  c_lazy_delta rounds rec fuel ps g t sn
+              | None => c_ret (CConversionStuck t s)
+              end
+            else
             if both_delta && unfold_left && unfold_right && (negb left_nat && right_nat) then
               td <-- c_unfold ps t ;;
               match td with
@@ -2275,15 +3580,22 @@ Definition c_finish_conversion (rec : c_methods) (fuel : nat) (ps : list name)
   | None, None => c_compare_after_whnf rec fuel g t s
   end.
 
-Definition c_true_shortcut (rec : c_methods) (g : c_context) (t s : cexpr) : c_act bool :=
+Definition c_true_shortcut (rec : c_methods) (g : c_context) (t s : cexpr) : c_act (option bool) :=
   if c_is_true s && c_true_probe_allowed (cm_mode rec) t && bool_ready
-  then tn <-- cm_whnf rec g t ;; c_ret (c_is_true tn)
-  else c_ret false.
+  then
+    tn <-- cm_whnf rec g t ;;
+    if c_is_true tn then c_ret (Some true)
+    else if c_is_false tn then c_ret (Some false)
+    else c_ret None
+  else c_ret None.
 
 Definition c_defeq_step (rec : c_methods) (fuel : nat) (ps : list name)
     (g : c_context) (t s : cexpr) : c_act bool :=
   fun st =>
-    if fst (c_alpha 2048 t s) then (Accept true, st)
+    let '(t, id1, hc1) := hc_intern t (cs_hc st) in
+    let '(s, id2, hc2) := hc_intern s hc1 in
+    let st1 := st_set_hc hc2 st in
+    if Pos.eqb id1 id2 then (Accept true, st1)
     else
       let rec := cm_inference_only rec in
       let work : c_act bool :=
@@ -2292,30 +3604,33 @@ Definition c_defeq_step (rec : c_methods) (fuel : nat) (ps : list name)
         | Some ok => c_ret ok
         | None =>
           shortcut <-- c_true_shortcut rec g t s ;;
-          if shortcut then c_ret true else
-          irrelevant <-- c_proof_irrel rec fuel g t s ;;
-          match irrelevant with
+          match shortcut with
           | Some ok => c_ret ok
           | None =>
-            tn <-- cm_whnf_core rec true g t ;;
-            sn <-- cm_whnf_core rec true g s ;;
-            progress <-- c_lazy_delta (fc_lazy_delta cfg) rec fuel ps g tn sn ;;
-            match progress with
-            | CConversionDone ok => c_ret ok
-            | CConversionStuck tn sn => c_finish_conversion rec fuel ps g tn sn
+            irrelevant <-- c_proof_irrel rec fuel g t s ;;
+            match irrelevant with
+            | Some ok => c_ret ok
+            | None =>
+              tn <-- cm_whnf_core rec true g t ;;
+              sn <-- cm_whnf_core rec true g s ;;
+              progress <-- c_lazy_delta (fc_lazy_delta cfg) rec fuel ps g tn sn ;;
+              match progress with
+              | CConversionDone ok => c_ret ok
+              | CConversionStuck tn sn => c_finish_conversion rec fuel ps g tn sn
+              end
             end
           end
         end in
-      if c_is_trivial_defeq_expr t && c_is_trivial_defeq_expr s then work st
+      if c_is_trivial_defeq_expr t && c_is_trivial_defeq_expr s then work st1
       else
-        let cid := cc_id g in
-        let '(h1, h2, hpair) := c_defeq_hashes cid t s in
-        match c_defeq_find_h h1 h2 hpair cid t s st with
-        | Some v => (Accept v, st)
+        let cid := if c_is_closed_no_fvar t && c_is_closed_no_fvar s then 1%positive else cc_id g in
+        let '(lo, hi) := c_defeq_order id1 id2 in
+        match c_defeq_find cid lo hi st1 with
+        | Some v => (Accept v, st1)
         | None =>
-            let '(res, st') := work st in
+            let '(res, st') := work st1 in
             match res with
-            | Accept v => (Accept v, c_defeq_put_h h1 h2 hpair cid t s v st')
+            | Accept v => (Accept v, c_defeq_put cid lo hi v st')
             | other => (other, st')
             end
         end.
@@ -2457,76 +3772,81 @@ Fixpoint c_dag_infer (budget : nat) (rec : c_methods) (fuel : nat) (ps : list na
     (arena : dag_arena) (carena : c_arena_table) (checking : bool)
     (id : positive) (g : c_context) : d_act cexpr :=
   fun ds =>
-    let cid := cc_id g in
-    match dis_find checking id cid ds with
-    | Some ty => (Accept ty, ds)
-    | None =>
-        let work : d_act cexpr :=
-          match budget with
-          | 0 =>
-              ce <~ d_pure (c_arena_ref carena id) ;;
-              d_lift (c_infer_step rec fuel ps checking g ce)
-          | S budget =>
-              ce <~ d_pure (c_arena_ref carena id) ;;
-              match PositiveMap.find id (arena_nodes arena) with
-              | Some (DApp f a) =>
-                  ae <~ d_pure (c_arena_ref carena a) ;;
-                  ft <~ c_dag_infer budget rec fuel ps arena carena checking f g ;;
-                  ft <~ d_lift (cm_whnf rec g ft) ;;
-                  match ft with
-                  | CPi _ _ _ domain body =>
+    match c_arena_ref carena id with
+    | Reject err => (Reject err, ds)
+    | Decline why => (Decline why, ds)
+    | Accept ce =>
+        let is_cl := c_is_closed_no_fvar ce in
+        let cid := if is_cl then 1%positive else cc_id g in
+        match dis_find checking id cid ds with
+        | Some ty => (Accept ty, ds)
+        | None =>
+            let g_eff := if is_cl then empty_c_context else g in
+            let work : d_act cexpr :=
+              match budget with
+              | 0 =>
+                  d_lift (c_infer_step rec fuel ps checking g_eff ce)
+              | S budget =>
+                  match PositiveMap.find id (arena_nodes arena) with
+                  | Some (DApp f a) =>
+                      ae <~ d_pure (c_arena_ref carena a) ;;
+                      ft <~ c_dag_infer budget rec fuel ps arena carena checking f g_eff ;;
+                      ft <~ d_lift (cm_whnf rec g_eff ft) ;;
+                      match ft with
+                      | CPi _ _ _ domain body =>
+                          _ <~ (if checking then
+                            at_ <~ c_dag_infer budget rec fuel ps arena carena true a g_eff ;;
+                            ok <~ d_lift (cm_app_type_defeq rec g_eff ae domain at_) ;;
+                            d_pure (require ok TypeMismatch)
+                            else d_ret tt) ;;
+                          d_lift (c_id_op (cm_instantiate_id body ae))
+                      | _ => d_pure (Reject ExpectedPi)
+                      end
+                  | Some (DLam n bi a b) =>
+                      ae <~ d_pure (c_arena_ref carena a) ;;
                       _ <~ (if checking then
-                        at_ <~ c_dag_infer budget rec fuel ps arena carena true a g ;;
-                        ok <~ d_lift (cm_app_type_defeq rec g ae domain at_) ;;
+                        dt <~ c_dag_infer budget rec fuel ps arena carena true a g_eff ;;
+                        dt <~ d_lift (cm_whnf rec g_eff dt) ;;
+                        match dt with CSort _ _ => d_ret tt | _ => d_pure (Reject ExpectedSort) end
+                        else d_ret tt) ;;
+                      gb <~ d_push_binding g_eff a ae None None ;;
+                      bt <~ c_dag_infer budget rec fuel ps arena carena checking b gb ;;
+                      d_lift (c_id_op (fun nid => (c_tag_dag nid (mk_cpi n bi ae bt), Pos.succ nid)))
+                  | Some (DPi n bi a b) =>
+                      ae <~ d_pure (c_arena_ref carena a) ;;
+                      dt <~ c_dag_infer budget rec fuel ps arena carena checking a g_eff ;;
+                      dt <~ d_lift (cm_whnf rec g_eff dt) ;;
+                      u <~ match dt with CSort _ u => d_ret u | _ => d_pure (Reject ExpectedSort) end ;;
+                      gb <~ d_push_binding g_eff a ae None None ;;
+                      bt <~ c_dag_infer budget rec fuel ps arena carena checking b gb ;;
+                      bt <~ d_lift (cm_whnf rec gb bt) ;;
+                      v <~ match bt with CSort _ v => d_ret v | _ => d_pure (Reject ExpectedSort) end ;;
+                      d_ret (mk_csort (LIMax u v))
+                  | Some (DLet n a v b nd) =>
+                      ae <~ d_pure (c_arena_ref carena a) ;;
+                      ve <~ d_pure (c_arena_ref carena v) ;;
+                      _ <~ (if checking then
+                        dt <~ c_dag_infer budget rec fuel ps arena carena true a g_eff ;;
+                        dt <~ d_lift (cm_whnf rec g_eff dt) ;;
+                        _ <~ match dt with CSort _ _ => d_ret tt | _ => d_pure (Reject ExpectedSort) end ;;
+                        vt <~ c_dag_infer budget rec fuel ps arena carena true v g_eff ;;
+                        ok <~ d_lift (cm_defeq rec g_eff vt ae) ;;
                         d_pure (require ok TypeMismatch)
                         else d_ret tt) ;;
-                      d_ret (c_instantiate body ae)
-                  | _ => d_pure (Reject ExpectedPi)
+                      gb <~ d_push_binding g_eff a ae (Some v) (Some ve) ;;
+                      bt <~ c_dag_infer budget rec fuel ps arena carena checking b gb ;;
+                      d_lift (c_id_op (cm_instantiate_id bt ve))
+                  | Some (DMData a) =>
+                      c_dag_infer budget rec fuel ps arena carena checking a g_eff
+                  | _ =>
+                      d_lift (c_infer_step rec fuel ps checking g_eff ce)
                   end
-              | Some (DLam n bi a b) =>
-                  ae <~ d_pure (c_arena_ref carena a) ;;
-                  _ <~ (if checking then
-                    dt <~ c_dag_infer budget rec fuel ps arena carena true a g ;;
-                    dt <~ d_lift (cm_whnf rec g dt) ;;
-                    match dt with CSort _ _ => d_ret tt | _ => d_pure (Reject ExpectedSort) end
-                    else d_ret tt) ;;
-                  gb <~ d_push_binding g a ae None None ;;
-                  bt <~ c_dag_infer budget rec fuel ps arena carena checking b gb ;;
-                  d_ret (mk_cpi n bi ae bt)
-              | Some (DPi n bi a b) =>
-                  ae <~ d_pure (c_arena_ref carena a) ;;
-                  dt <~ c_dag_infer budget rec fuel ps arena carena checking a g ;;
-                  dt <~ d_lift (cm_whnf rec g dt) ;;
-                  u <~ match dt with CSort _ u => d_ret u | _ => d_pure (Reject ExpectedSort) end ;;
-                  gb <~ d_push_binding g a ae None None ;;
-                  bt <~ c_dag_infer budget rec fuel ps arena carena checking b gb ;;
-                  bt <~ d_lift (cm_whnf rec gb bt) ;;
-                  v <~ match bt with CSort _ v => d_ret v | _ => d_pure (Reject ExpectedSort) end ;;
-                  d_ret (mk_csort (LIMax u v))
-              | Some (DLet n a v b nd) =>
-                  ae <~ d_pure (c_arena_ref carena a) ;;
-                  ve <~ d_pure (c_arena_ref carena v) ;;
-                  _ <~ (if checking then
-                    dt <~ c_dag_infer budget rec fuel ps arena carena true a g ;;
-                    dt <~ d_lift (cm_whnf rec g dt) ;;
-                    _ <~ match dt with CSort _ _ => d_ret tt | _ => d_pure (Reject ExpectedSort) end ;;
-                    vt <~ c_dag_infer budget rec fuel ps arena carena true v g ;;
-                    ok <~ d_lift (cm_defeq rec g vt ae) ;;
-                    d_pure (require ok TypeMismatch)
-                    else d_ret tt) ;;
-                  gb <~ d_push_binding g a ae (Some v) (Some ve) ;;
-                  bt <~ c_dag_infer budget rec fuel ps arena carena checking b gb ;;
-                  d_ret (c_instantiate bt ve)
-              | Some (DMData a) =>
-                  c_dag_infer budget rec fuel ps arena carena checking a g
-              | _ =>
-                  d_lift (c_infer_step rec fuel ps checking g ce)
-              end
-          end in
-        let '(res, ds') := work ds in
-        match res with
-        | Accept ty => (Accept ty, dis_put checking id cid ty ds')
-        | other => (other, ds')
+              end in
+            let '(res, ds') := work ds in
+            match res with
+            | Accept ty => (Accept ty, dis_put checking id cid ty ds')
+            | other => (other, ds')
+            end
         end
     end.
 
@@ -2592,7 +3912,7 @@ Definition c_input_proposition (budget : nat) (ps : list name)
   reduced <-- c_whnf_top ps empty_c_context inferred ;;
   match reduced with
   | CSort _ u =>
-      is_zero <-- c_pure (level_equiv (fc_rec_depth cfg) u LZero) ;;
+      is_zero <-- c_pure (c_is_prop_level (fc_rec_depth cfg) u) ;;
       if is_zero then c_ret tt else c_pure (Reject MalformedDeclaration)
   | _ => c_pure (Reject ExpectedSort)
   end.
@@ -2604,7 +3924,8 @@ Definition c_admit_dag_delta (kind : dag_admission_kind) (budget : nat)
   | 0 => Decline OutOfFuel
   | S _ =>
       arena <- arena_build empty_arena rows ;;
-      carena <- c_arena_build nat_ready str_ready (PositiveMap.empty _) rows ;;
+      built <- c_arena_build_hc nat_ready str_ready (PositiveMap.empty _) rows empty_hc_store ;;
+      let '(carena, hc0) := built in
       ty <- scope_ref (arena_scope arena) tr ;;
       body <- scope_ref (arena_scope arena) br ;;
       ty_c <- c_arena_ref carena tr ;;
@@ -2640,7 +3961,7 @@ Definition c_admit_dag_delta (kind : dag_admission_kind) (budget : nat)
                      decl_type := scope_expr ty; decl_value := Some (scope_expr body);
                      decl_kind_of := DOpaque |}
         end in
-      d <- fst (act empty_checker_state) ;;
+      d <- fst (act (initial_checker_state hc0)) ;;
       Accept [d]
   end.
 
@@ -2739,8 +4060,8 @@ Fixpoint c_lbr_wf (e : cexpr) : Prop :=
 Lemma c_lbr_wf_eq {e} : c_lbr_wf e -> cm_lbr (c_meta e) = required_depth (c_erase e).
 Proof. destruct e; simpl; intros [H _]; exact H. Qed.
 
-Lemma cm_lbr_mk_cmeta lbr hfv supp : cm_lbr (mk_cmeta lbr hfv supp) = lbr.
-Proof. destruct lbr, hfv, supp; reflexivity. Qed.
+Lemma cm_lbr_mk_cmeta lbr hfv supp hlp : cm_lbr (mk_cmeta lbr hfv supp hlp) = lbr.
+Proof. reflexivity. Qed.
 
 Lemma c_erase_of_expr nat_r str_r e :
   c_erase (c_of_expr nat_r str_r e) = e /\ c_lbr_wf (c_of_expr nat_r str_r e).
@@ -2749,23 +4070,22 @@ Proof.
     try (split; [reflexivity | split; [reflexivity | exact I]]).
   - destruct IHe1 as [E1 W1], IHe2 as [E2 W2].
     split; [simpl; now rewrite E1, E2|].
-    split; [unfold ce_lbr; simpl; rewrite cm_lbr_mk_cmeta, (c_lbr_wf_eq W1), (c_lbr_wf_eq W2); reflexivity | split; assumption].
+    split; [unfold ce_lbr; simpl; rewrite (c_lbr_wf_eq W1), (c_lbr_wf_eq W2); reflexivity | split; assumption].
   - destruct IHe1 as [E1 W1], IHe2 as [E2 W2].
     split; [simpl; now rewrite E1, E2|].
-    split; [unfold ce_lbr; simpl; rewrite cm_lbr_mk_cmeta, (c_lbr_wf_eq W1), (c_lbr_wf_eq W2); reflexivity | split; assumption].
+    split; [unfold ce_lbr; simpl; rewrite (c_lbr_wf_eq W1), (c_lbr_wf_eq W2); reflexivity | split; assumption].
   - destruct IHe1 as [E1 W1], IHe2 as [E2 W2].
     split; [simpl; now rewrite E1, E2|].
-    split; [unfold ce_lbr; simpl; rewrite cm_lbr_mk_cmeta, (c_lbr_wf_eq W1), (c_lbr_wf_eq W2); reflexivity | split; assumption].
+    split; [unfold ce_lbr; simpl; rewrite (c_lbr_wf_eq W1), (c_lbr_wf_eq W2); reflexivity | split; assumption].
   - destruct IHe1 as [E1 W1], IHe2 as [E2 W2], IHe3 as [E3 W3].
     split; [simpl; now rewrite E1, E2, E3|].
-    split; [unfold ce_lbr; simpl; rewrite cm_lbr_mk_cmeta, (c_lbr_wf_eq W1), (c_lbr_wf_eq W2), (c_lbr_wf_eq W3); reflexivity | repeat split; assumption].
-  - split; [reflexivity | split; [unfold ce_lbr, mk_clit; destruct l; [destruct nat_r | destruct str_r; try destruct (core_utf8 _)]; reflexivity | exact I]].
+    split; [unfold ce_lbr; simpl; rewrite (c_lbr_wf_eq W1), (c_lbr_wf_eq W2), (c_lbr_wf_eq W3); reflexivity | repeat split; assumption].
   - destruct IHe as [E1 W1].
     split; [simpl; now rewrite E1|].
-    split; [unfold ce_lbr; simpl; rewrite cm_lbr_mk_cmeta, (c_lbr_wf_eq W1); reflexivity | assumption].
+    split; [unfold ce_lbr; simpl; rewrite (c_lbr_wf_eq W1); reflexivity | assumption].
   - destruct IHe as [E1 W1].
     split; [simpl; now rewrite E1|].
-    split; [unfold ce_lbr; simpl; rewrite cm_lbr_mk_cmeta, (c_lbr_wf_eq W1); reflexivity | assumption].
+    split; [unfold ce_lbr; simpl; rewrite (c_lbr_wf_eq W1); reflexivity | assumption].
 Qed.
 
 Lemma c_erase_lift_go e : forall amount cutoff,

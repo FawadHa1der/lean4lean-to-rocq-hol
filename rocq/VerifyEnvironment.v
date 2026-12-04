@@ -35,8 +35,8 @@ From LeanPort Require Import
   InductiveUtils Quotient Inductive NestedAdmission InductiveSafety
   DagScope DagArena DagAdmission DagTheoremOpaque PersistentIndex
   CombinedAdmissionRefinement PersistentAdmission SemanticModel DeclarativeTyping
-  TypingLemmas StrongTyping PatternConfluence EnvDeclTheory InferSoundness
-  VerifyExpr VerifyTypeChecker.
+  TypingLemmas StrongTyping PatternConfluence EnvDeclTheory InjectivityPreservation
+  InferSoundness VerifyExpr VerifyTypeChecker.
 Import ListNotations.
 Open Scope nat_scope.
 Open Scope list_scope.
@@ -412,6 +412,7 @@ Theorem checked_constant_sound_aligned fuel env venv n ps ty body kind next :
     vclosed (vc_type ci) /\
     venv_ordered venv venv' /\
     VEnvWF venv' /\
+    DefEqInjectivity venv' /\
     venv_constants venv' n = Some ci /\
     VEnvNamesAligned next venv' /\
     match body with
@@ -446,6 +447,8 @@ Proof.
   set (ci := {| vc_uvars := List.length ps; vc_type := ty' |}).
   destruct (venv_add_const_exists ci Hnone) as [venv1 [Hadd1 [Hord1 Hc1]]].
   assert (Hwf1 : VEnvWF venv1) by (eapply VEnvWF_add_const; eassumption).
+  assert (Hinj1 : DefEqInjectivity venv1)
+    by (eapply DefEqInjectivity_add_const; [exact Hwf | exact Hinj | exact Hcwf | exact Hadd1]).
   assert (Hother1 : forall m, m <> n -> venv_constants venv1 m = venv_constants venv m).
   { intros m Hneq. unfold venv_add_const in Hadd1. rewrite Hnone in Hadd1.
     inversion Hadd1; subst venv1; simpl.
@@ -484,6 +487,7 @@ Proof.
       | exact Hty_cl
       | exact Hord1
       | exact Hwf1
+      | exact Hinj1
       | exact Hc1
       | exact (Halign1 d eq_refl)
       | exists val'; split_and;
@@ -501,6 +505,8 @@ Proof.
       assert (Hord12 : venv_ordered venv1 venv2) by (apply venv_add_defeq_ordered);
       assert (Hord2 : venv_ordered venv venv2) by (eapply venv_ordered_trans; eassumption);
       assert (Hwf2 : VEnvWF venv2) by (eapply VEnvWF_add_defeq; [exact Hwf1 | exact Hdfwf]);
+      assert (Hinj2 : DefEqInjectivity venv2)
+        by (eapply DefEqInjectivity_add_def; [exact Hwf | exact Hinj | exact Hval_ty | exact Hadd1]);
       exists ci, venv2; split_and;
       [ reflexivity
       | exact Hty_tr
@@ -509,6 +515,7 @@ Proof.
       | exact Hty_cl
       | exact Hord2
       | exact Hwf2
+      | exact Hinj2
       | exact Hc1
       | exact (Halign1 d eq_refl)
       | exists val'; split_and;
@@ -530,6 +537,7 @@ Proof.
       | exact (proj2 Hcwf)
       | exact Hord1
       | exact Hwf1
+      | exact Hinj1
       | exact Hc1
       | exact (Halign1 d eq_refl)
       | unfold venv_add_const in Hadd1; rewrite Hnone in Hadd1; inversion Hadd1; reflexivity ].
@@ -548,6 +556,7 @@ Theorem admit_sound fuel env venv input next :
     vclosed (vc_type ci) /\
     venv_ordered venv venv' /\
     VEnvWF venv' /\
+    DefEqInjectivity venv' /\
     venv_constants venv' (decl_name d) = Some ci /\
     VEnvNamesAligned next venv' /\
     match decl_kind_of d, decl_value d with
@@ -575,7 +584,7 @@ Proof.
     destruct unsafe; [discriminate |].
     destruct (name_mem n reserved_names); [discriminate |].
     destruct (checked_constant_sound_aligned Hves Halign Hadm)
-      as [Hnext [Hfresh [ci [venv' [Huv [_ [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hc' [Halign' _]]]]]]]]]]]]].
+      as [Hnext [Hfresh [ci [venv' [Huv [_ [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hinj' [Hc' [Halign' _]]]]]]]]]]]]]].
     eexists _, ci, venv'.
     split_and; try eassumption; exact I.
   - (* InputDefinition *)
@@ -611,6 +620,8 @@ Proof.
     assert (Hord12 : venv_ordered venv1 venv2) by (apply venv_add_defeq_ordered).
     assert (Hord2 : venv_ordered venv venv2) by (eapply venv_ordered_trans; eassumption).
     assert (Hwf2 : VEnvWF venv2) by (eapply VEnvWF_add_defeq; [exact Hwf1 | exact Hdfwf]).
+    assert (Hinj2 : DefEqInjectivity venv2)
+      by (eapply DefEqInjectivity_add_def; [exact Hwf | exact Hinj | exact Hval_ty | exact Hadd1]).
     set (knd := match prim with Some p => DPrimitive p | None => DDefinition end).
     set (d := {| decl_hints := hints; decl_name := n; decl_params := ps;
                  decl_type := ty; decl_value := Some body; decl_kind_of := knd |}).
@@ -625,7 +636,7 @@ Proof.
     split; [eapply VTrExpr_extend_env; [exact Hext | exact Hord2 | exact Hty_tr] |
     split; [exists u'; eapply VEnvOrdered_preserve_VHasType; [exact Hord2 | exact Hty_u] |
     split; [exact (proj2 Hcwf) | split; [exact Hord2 | split; [exact Hwf2 |
-    split; [exact Hc1 | split; [exact Halign2 |]]]]]]]]]].
+    split; [exact Hinj2 | split; [exact Hc1 | split; [exact Halign2 |]]]]]]]]]]].
     destruct prim as [p|]; simpl;
       (exists val'; split_and;
        [ eapply VTrExpr_extend_env; [exact Hext | exact Hord2 | exact Hval_tr]
@@ -640,8 +651,8 @@ Proof.
     destruct (check_proposition fuel env ps ty) as [[]|err|why] eqn:Hprop;
       simpl in Hadm; try discriminate.
     destruct (checked_constant_sound_aligned Hves Halign Hadm)
-      as [Hnext [Hfresh [ci [venv' [Huv [Hty_old [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hc' [Halign'
-            [val' [Hval_old [Hval_tr [Hval_ty [Hval_cl Hdf]]]]]]]]]]]]]]]]]].
+      as [Hnext [Hfresh [ci [venv' [Huv [Hty_old [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hinj' [Hc' [Halign'
+            [val' [Hval_old [Hval_tr [Hval_ty [Hval_cl Hdf]]]]]]]]]]]]]]]]]]].
     destruct (check_proposition_sound Hves Hprop) as [ty_p [Htyp_tr Htyp_prop]].
     pose proof (VTrExpr_empty_ctx_wf env ps Hwf) as Hctx.
     pose proof (VTrExpr_uniq Hves (VTrCtx_to_VLCtxWF Hctx) Htyp_tr Hty_old) as Hpeq.
@@ -650,7 +661,7 @@ Proof.
     eexists _, ci, venv'.
     split; [exact Hnext | split; [exact Hfresh | split; [exact Huv |
     split; [exact Hty_tr | split; [exact Hty_is | split; [exact Hty_cl |
-    split; [exact Hord | split; [exact Hwf' | split; [exact Hc' | split; [exact Halign' |]]]]]]]]]].
+    split; [exact Hord | split; [exact Hwf' | split; [exact Hinj' | split; [exact Hc' | split; [exact Halign' |]]]]]]]]]]].
     simpl. exists val'.
     split; [exact Hval_tr | split; [exact Hval_ty | split; [exact Hval_cl | split; [exact Hdf |]]]].
     intros _. rewrite Huv. eapply VEnvOrdered_preserve_VHasType; [exact Hord | exact Hty_prop].
@@ -658,18 +669,20 @@ Proof.
     destruct unsafe; [discriminate |].
     destruct (name_mem n reserved_names); [discriminate |].
     destruct (checked_constant_sound_aligned Hves Halign Hadm)
-      as [Hnext [Hfresh [ci [venv' [Huv [_ [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hc' [Halign' _]]]]]]]]]]]]].
+      as [Hnext [Hfresh [ci [venv' [Huv [_ [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hinj' [Hc' [Halign' _]]]]]]]]]]]]]].
     eexists _, ci, venv'.
     split_and; try eassumption; exact I.
 Qed.
 
-(* Pure-constant environments (no inductives/constructors/recursors/quotients/primitives):
-   ALL 18 fields of `VEnvSound` are preserved across `admit` and `check_declarations`
-   with ONLY `DefEqInjectivity venv'`! *)
+(* Pure-constant environments (axioms, definitions, theorems, opaques,
+   authenticated safe primitives, and restricted declarations — no safe
+   inductives/constructors/recursors/quotients): ALL 18 fields of `VEnvSound`
+   and `DefEqInjectivity` are preserved unconditionally across `admit`! *)
 Definition PureConstEnv (env : environment) : Prop :=
   forall n d, find_decl n env = Some d ->
     match decl_kind_of d with
-    | DAssumption | DDefinition | DTheorem | DOpaque | DUnsupported | DUnsafe _ | DPartial => True
+    | DAssumption | DDefinition | DTheorem | DOpaque | DPrimitive _
+    | DUnsupported | DUnsafe _ | DPartial => True
     | _ => False
     end.
 
@@ -704,8 +717,10 @@ Proof.
     specialize (Hpure _ _ Hf). destruct (decl_kind_of d); try contradiction; reflexivity. }
   assert (Hs : core_string_ready env = false).
   { unfold core_string_ready. destruct (find_decl core_char_of_nat env) as [dc|] eqn:Hfc; [|reflexivity].
-    destruct (find_decl core_string_of_list env); [|reflexivity].
-    specialize (Hpure _ _ Hfc). destruct (decl_kind_of dc); try contradiction; reflexivity. }
+    destruct (find_decl core_string_of_list env) as [ds|]; [|reflexivity].
+    destruct (decl_kind_of dc), (decl_kind_of ds); try reflexivity;
+      repeat match goal with | x : primitive_kind |- _ => destruct x end;
+      try reflexivity; exact Hn. }
   constructor;
     try (rewrite Hn; discriminate);
     try (rewrite Hb; discriminate);
@@ -717,22 +732,21 @@ Theorem VEnvSound_pure_admit fuel env venv input next :
   VEnvSound env venv ->
   VEnvNamesAligned env venv ->
   admit fuel env input = Accept next ->
-  (forall n ps ty body hints, input = InputDefinition hints n ps ty body InputSafe ->
-     classify_primitive fuel env n ps ty body = Accept None) ->
   exists venv',
     PureConstEnv next /\
     venv_ordered venv venv' /\
     VEnvWF venv' /\
     VEnvNamesAligned next venv' /\
-    (DefEqInjectivity venv' -> VEnvSound next venv').
+    VEnvSound next venv'.
 Proof.
-  intros Hpure Hves Halign Hadm Hnoprim.
+  intros Hpure Hves Halign Hadm.
   destruct (admit_sound Hves Halign Hadm)
-    as [d [ci [venv' [Hnext [Hfresh [Huv [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hc' [Halign' Hval]]]]]]]]]]]]].
+    as [d [ci [venv' [Hnext [Hfresh [Huv [Hty_tr [Hty_is [Hty_cl [Hord [Hwf' [Hinj' [Hc' [Halign' Hval]]]]]]]]]]]]]].
   subst next.
   assert (Hkind_pure :
     match decl_kind_of d with
-    | DAssumption | DDefinition | DTheorem | DOpaque | DUnsupported | DUnsafe _ | DPartial => True
+    | DAssumption | DDefinition | DTheorem | DOpaque | DPrimitive _
+    | DUnsupported | DUnsafe _ | DPartial => True
     | _ => False
     end).
   { destruct input as [n ps ty unsafe | hints n ps ty body safety | n ps ty body | n ps ty body unsafe |];
@@ -742,12 +756,11 @@ Proof.
       destruct (check_header fuel env n ps ty) as [[]| |]; simpl in Hadm; try discriminate.
       inversion Hadm; subst d; exact I.
     - destruct safety; try discriminate.
-      specialize (Hnoprim _ _ _ _ _ eq_refl).
       destruct (check_header fuel env n ps ty) as [[]| |]; simpl in Hadm; try discriminate.
       destruct (scoped 0 body); simpl in Hadm; try discriminate.
       destruct (check fuel env ps empty_context body ty) as [[]| |]; simpl in Hadm; try discriminate.
-      rewrite Hnoprim in Hadm; simpl in Hadm.
-      inversion Hadm; subst d; exact I.
+      destruct (classify_primitive fuel env n ps ty body) as [[p|]| |]; simpl in Hadm; try discriminate;
+        inversion Hadm; subst d; exact I.
     - destruct (name_mem n reserved_names); [discriminate |].
       destruct (check_header fuel env n ps ty) as [[]| |]; simpl in Hadm; try discriminate.
       destruct (check_proposition fuel env ps ty) as [[]| |]; simpl in Hadm; try discriminate.
@@ -767,7 +780,6 @@ Proof.
     destruct (name_eqb n0 (decl_name d)); [inversion Hf0; subst d0; exact Hkind_pure | exact (Hpure _ _ Hf0)]. }
   assert (Hext : env_extends env (d :: env)) by (exact (@env_extends_cons_fresh env d Hfresh)).
   exists venv'. split_and; try assumption.
-  intros Hinj'.
   constructor;
     try exact Hwf';
     try exact Hinj';
@@ -854,83 +866,98 @@ Qed.
 Definition is_restricted_kind (k : decl_kind) : Prop :=
   match k with DUnsafe _ | DPartial => True | _ => False end.
 
-Lemma find_decl_cons_restricted_ind env d owner :
-  find_decl (decl_name d) env = None ->
+Lemma find_decl_cons_restricted_ind_shadow env d owner :
+  (forall d0, find_decl (decl_name d) env = Some d0 -> is_restricted_kind (decl_kind_of d0)) ->
   is_restricted_kind (decl_kind_of d) ->
   core_inductive (d :: env) owner = core_inductive env owner.
 Proof.
-  intros Hfresh Hres. unfold core_inductive; simpl.
+  intros Hsh Hres. unfold core_inductive; simpl.
   destruct (name_eqb owner (decl_name d)) eqn:Eo.
-  - apply name_eqb_eq in Eo. subst owner. rewrite Hfresh.
-    destruct (decl_kind_of d); try contradiction; reflexivity.
+  - apply name_eqb_eq in Eo. subst owner.
+    destruct (decl_kind_of d); try contradiction;
+      (destruct (find_decl (decl_name d) env) as [d1|] eqn:Hf;
+       [specialize (Hsh _ eq_refl); destruct (decl_kind_of d1); try contradiction; reflexivity | reflexivity]).
   - reflexivity.
 Qed.
 
-Lemma find_decl_cons_restricted_ctor env d cn :
-  find_decl (decl_name d) env = None ->
+Lemma find_decl_cons_restricted_ctor_shadow env d cn :
+  (forall d0, find_decl (decl_name d) env = Some d0 -> is_restricted_kind (decl_kind_of d0)) ->
   is_restricted_kind (decl_kind_of d) ->
   core_constructor (d :: env) cn = core_constructor env cn.
 Proof.
-  intros Hfresh Hres. unfold core_constructor; simpl.
+  intros Hsh Hres. unfold core_constructor; simpl.
   destruct (name_eqb cn (decl_name d)) eqn:Ec.
-  - apply name_eqb_eq in Ec. subst cn. rewrite Hfresh.
-    destruct (decl_kind_of d); try contradiction; reflexivity.
+  - apply name_eqb_eq in Ec. subst cn.
+    destruct (decl_kind_of d); try contradiction;
+      (destruct (find_decl (decl_name d) env) as [d1|] eqn:Hf;
+       [specialize (Hsh _ eq_refl); destruct (decl_kind_of d1); try contradiction; reflexivity | reflexivity]).
   - reflexivity.
 Qed.
 
-(* Adding a fresh restricted (`DUnsafe _`/`DPartial`) declaration leaves the
-   ENTIRE `VEnvSound` relation completely intact on the SAME `venv`! *)
-Theorem VEnvSound_prepend_restricted env venv d :
+(* Adding a restricted (`DUnsafe _`/`DPartial`) declaration that does not shadow
+   any safe declaration leaves the ENTIRE `VEnvSound` relation intact on `venv`! *)
+Theorem VEnvSound_prepend_restricted_shadow env venv d :
   VEnvSound env venv ->
-  find_decl (decl_name d) env = None ->
+  (forall d0, find_decl (decl_name d) env = Some d0 -> is_restricted_kind (decl_kind_of d0)) ->
   is_restricted_kind (decl_kind_of d) ->
   VEnvSound (d :: env) venv.
 Proof.
-  intros Hves Hfresh Hres.
+  intros Hves Hsh Hres.
   pose proof (ves_wf Hves) as Hwf.
-  pose proof (@env_extends_cons_fresh env d Hfresh) as Hext.
   assert (Hind_eq : forall owner, core_inductive (d :: env) owner = core_inductive env owner)
-    by (intros; apply find_decl_cons_restricted_ind; assumption).
+    by (intros; apply find_decl_cons_restricted_ind_shadow; assumption).
   assert (Hctor_eq : forall cn, core_constructor (d :: env) cn = core_constructor env cn)
-    by (intros; apply find_decl_cons_restricted_ctor; assumption).
+    by (intros; apply find_decl_cons_restricted_ctor_shadow; assumption).
   assert (Hcs_eq : forall n p i f ty,
     core_ctor_shape (d :: env) n p i f ty = core_ctor_shape env n p i f ty).
   { intros n p i f ty. unfold core_ctor_shape; simpl.
     destruct (name_eqb n (decl_name d)) eqn:En; [|reflexivity].
-    apply name_eqb_eq in En. subst n. rewrite Hfresh.
-    destruct (decl_kind_of d); try contradiction; reflexivity. }
+    apply name_eqb_eq in En. subst n.
+    destruct (decl_kind_of d); try contradiction;
+      (destruct (find_decl (decl_name d) env) as [d1|] eqn:Hf;
+       [specialize (Hsh _ eq_refl); destruct (decl_kind_of d1); try contradiction; reflexivity | reflexivity]). }
   assert (Hnat_eq : core_nat_ready (d :: env) = core_nat_ready env).
   { unfold core_nat_ready; cbn [find_decl].
     destruct (name_eqb core_nat_name (decl_name d)) eqn:En.
-    - apply name_eqb_eq in En. rewrite En, Hfresh.
-      destruct (decl_kind_of d); try contradiction; reflexivity.
-    - destruct (find_decl core_nat_name env) as [d0|]; [|reflexivity].
-      destruct (decl_kind_of d0); try reflexivity.
+    - apply name_eqb_eq in En. rewrite En.
+      destruct (decl_kind_of d); try contradiction;
+        (destruct (find_decl (decl_name d) env) as [d1|] eqn:Hf;
+         [specialize (Hsh _ eq_refl); destruct (decl_kind_of d1); try contradiction; reflexivity | reflexivity]).
+    - destruct (find_decl core_nat_name env) as [d1|]; [|reflexivity].
+      destruct (decl_kind_of d1); try reflexivity.
       rewrite !Hcs_eq. reflexivity. }
   assert (Hbool_eq : core_bool_ready (d :: env) = core_bool_ready env).
   { unfold core_bool_ready; cbn [find_decl].
     destruct (name_eqb core_bool_name (decl_name d)) eqn:En.
-    - apply name_eqb_eq in En. rewrite En, Hfresh.
-      destruct (decl_kind_of d); try contradiction; reflexivity.
-    - destruct (find_decl core_bool_name env) as [d0|]; [|reflexivity].
-      destruct (decl_kind_of d0); try reflexivity.
+    - apply name_eqb_eq in En. rewrite En.
+      destruct (decl_kind_of d); try contradiction;
+        (destruct (find_decl (decl_name d) env) as [d1|] eqn:Hf;
+         [specialize (Hsh _ eq_refl); destruct (decl_kind_of d1); try contradiction; reflexivity | reflexivity]).
+    - destruct (find_decl core_bool_name env) as [d1|]; [|reflexivity].
+      destruct (decl_kind_of d1); try reflexivity.
       rewrite !Hcs_eq. reflexivity. }
   assert (Hstr_eq : core_string_ready (d :: env) = core_string_ready env).
   { unfold core_string_ready; cbn [find_decl].
     destruct (name_eqb core_char_of_nat (decl_name d)) eqn:Ec.
-    - apply name_eqb_eq in Ec. rewrite Ec, Hfresh.
+    - apply name_eqb_eq in Ec. rewrite Ec.
       destruct (decl_kind_of d); try contradiction;
         destruct (if name_eqb core_string_of_list (decl_name d) then Some d
-                  else find_decl core_string_of_list env); reflexivity.
+                  else find_decl core_string_of_list env);
+        destruct (find_decl (decl_name d) env) as [d_sh|] eqn:Hf; try reflexivity;
+        specialize (Hsh _ eq_refl); destruct (decl_kind_of d_sh); try contradiction;
+        destruct (find_decl core_string_of_list env); reflexivity.
     - destruct (name_eqb core_string_of_list (decl_name d)) eqn:Es.
-      + apply name_eqb_eq in Es. rewrite Es, Hfresh.
+      + apply name_eqb_eq in Es. rewrite Es.
         destruct (find_decl core_char_of_nat env) as [dc|]; [|reflexivity].
         destruct (decl_kind_of dc), (decl_kind_of d); try contradiction; try reflexivity;
-          destruct p; reflexivity.
+          repeat match goal with | x : primitive_kind |- _ => destruct x end; try reflexivity;
+          (destruct (find_decl (decl_name d) env) as [d_sh|] eqn:Hf;
+           [specialize (Hsh _ eq_refl); destruct (decl_kind_of d_sh); try contradiction; reflexivity | reflexivity]).
       + destruct (find_decl core_char_of_nat env) as [dc|]; [|reflexivity].
         destruct (find_decl core_string_of_list env) as [ds|]; [|reflexivity].
-        destruct (decl_kind_of dc), (decl_kind_of ds); try reflexivity.
-        destruct p, p0; try reflexivity; exact Hnat_eq. }
+        destruct (decl_kind_of dc), (decl_kind_of ds); try reflexivity;
+          repeat match goal with | x : primitive_kind |- _ => destruct x end;
+          try reflexivity; exact Hnat_eq. }
   assert (Hstruct_eq : forall owner, core_structure (d :: env) owner = core_structure env owner)
     by (intros; unfold core_structure; rewrite Hind_eq; reflexivity).
   assert (Hfind_nonres : forall n d0,
@@ -939,6 +966,14 @@ Proof.
     find_decl n env = Some d0).
   { intros n d0 Hf Hnr. simpl in Hf.
     destruct (name_eqb n (decl_name d)) eqn:En; [inversion Hf; subst d0; contradiction | exact Hf]. }
+  assert (Hfind_nonres_fwd : forall n d0,
+    find_decl n env = Some d0 ->
+    ~ is_restricted_kind (decl_kind_of d0) ->
+    find_decl n (d :: env) = Some d0).
+  { intros n d0 Hf Hnr. simpl.
+    destruct (name_eqb n (decl_name d)) eqn:En; [| exact Hf].
+    apply name_eqb_eq in En. subst n.
+    exfalso. exact (Hnr (Hsh _ Hf)). }
   assert (Htr_back : forall ps L e e',
     VTrExprS (d :: env) venv ps L e e' -> VTrExprS env venv ps L e e').
   { intros ps L e e' H. induction H.
@@ -964,10 +999,39 @@ Proof.
     VProjTelescope env venv U G owner us ps0 sv mp skip idx ty fty).
   { intros U G owner us ps0 sv mp skip idx ty fty H.
     induction H; [eapply VPT_zero; eassumption | eapply VPT_succ; eassumption]. }
+  assert (Hpt_fwd : forall U G owner us ps0 sv mp skip idx ty fty,
+    VProjTelescope env venv U G owner us ps0 sv mp skip idx ty fty ->
+    VProjTelescope (d :: env) venv U G owner us ps0 sv mp skip idx ty fty).
+  { intros U G owner us ps0 sv mp skip idx ty fty H.
+    induction H; [eapply VPT_zero; eassumption | eapply VPT_succ; eassumption]. }
   assert (Hproj_fwd : forall U G owner idx sv pv fty,
     VTrProj env venv U G owner idx sv pv fty ->
-    VTrProj (d :: env) venv U G owner idx sv pv fty)
-    by (intros; eapply VTrProj_extend_env; [exact Hext | apply venv_ordered_refl | eassumption]).
+    VTrProj (d :: env) venv U G owner idx sv pv fty).
+  { intros U G owner idx sv pv fty [info ctor c d0 us ps0 idxs Hi Hc Hd Hk Hlt Hlp Hli Hw Hlu Hst Hpv Hty].
+    eapply VTrProj_intro;
+      [ rewrite Hind_eq; exact Hi
+      | exact Hc
+      | eapply Hfind_nonres_fwd; [exact Hd | rewrite Hk; intro Hx; exact Hx]
+      | exact Hk | exact Hlt | exact Hlp | exact Hli | exact Hw | exact Hlu
+      | exact Hst | exact Hpv | exact Hty ]. }
+  assert (Htr_fwd : forall ps L e e',
+    VTrExprS env venv ps L e e' -> VTrExprS (d :: env) venv ps L e e').
+  { intros ps L e e' H. induction H.
+    - eapply VTrExprS_bvar; eassumption.
+    - eapply VTrExprS_fvar; eassumption.
+    - constructor; assumption.
+    - eapply VTrExprS_const; eassumption.
+    - eapply VTrExprS_app; eassumption.
+    - eapply VTrExprS_lam; eassumption.
+    - eapply VTrExprS_pi; eassumption.
+    - eapply VTrExprS_let; eassumption.
+    - eapply VTrExprS_proj; [exact IHVTrExprS | exact (Hproj_fwd _ _ _ _ _ _ _ H0)].
+    - rewrite <- Hnat_eq in H. eapply VTrExprS_natlit; eassumption.
+    - rewrite <- Hstr_eq in H. eapply VTrExprS_strlit; eassumption.
+    - constructor; exact IHVTrExprS. }
+  assert (HtrE_fwd : forall ps L e e',
+    VTrExpr env venv ps L e e' -> VTrExpr (d :: env) venv ps L e e').
+  { intros ps L e e' [e0 [He0 Heq]]. exists e0. split; [exact (Htr_fwd _ _ _ _ He0) | exact Heq]. }
   constructor.
   - exact Hwf.
   - exact (ves_inj Hves).
@@ -994,14 +1058,14 @@ Proof.
       destruct (decl_kind_of d0); try exact I;
         (destruct Hc as [ci [Hci [Huv [Htr [His Hcl]]]]];
          exists ci; split_and; try assumption;
-         eapply VTrExpr_extend_env; [exact Hext | apply venv_ordered_refl | exact Htr]).
+         exact (HtrE_fwd _ _ _ _ Htr)).
   - (* ves_delta *)
     intros n d0 val Hf Hk Hv.
     assert (Hf' : find_decl n env = Some d0).
     { eapply Hfind_nonres; [exact Hf | destruct (decl_kind_of d0); try contradiction; intro Hc; exact Hc]. }
     destruct (ves_delta Hves Hf' Hk Hv) as [ci [val' [Hci [Huv [Htr [Hcl Hdf]]]]]].
     exists ci, val'; split_and; try assumption.
-    eapply VTrExpr_extend_env; [exact Hext | apply venv_ordered_refl | exact Htr].
+    exact (HtrE_fwd _ _ _ _ Htr).
   - (* ves_quot_red *)
     intros U G n d0 cn cd us cus args rep idx fn a1 a2 HG Hf Hk Hfc Hkc Hm Hfn Hwfe.
     assert (Hf' : find_decl n env = Some d0).
@@ -1022,7 +1086,7 @@ Proof.
     assert (Hf' : find_decl rname env = Some d0)
       by (eapply Hfind_nonres; [exact Hf | rewrite Hk; intro Hx; exact Hx]).
     destruct (ves_recursor_rhs Hves Hf' Hk Hin) as [rhs_v Hrhs].
-    exists rhs_v. eapply VTrExpr_extend_env; [exact Hext | apply venv_ordered_refl | exact Hrhs].
+    exists rhs_v. exact (HtrE_fwd _ _ _ _ Hrhs).
   - (* ves_recursor_k_fields *)
     intros rname d0 info own oinfo ctor ci Hf Hk Hrk Hown Hi Hct Hci.
     assert (Hf' : find_decl rname env = Some d0)
@@ -1081,6 +1145,35 @@ Proof.
   - (* ves_ind_weakN *)
     intros U n k G G' own info T0 us args HG W Hi Ht.
     rewrite Hind_eq in Hi. eapply ves_ind_weakN; eassumption.
+Qed.
+
+Theorem VEnvSound_prepend_restricted env venv d :
+  VEnvSound env venv ->
+  find_decl (decl_name d) env = None ->
+  is_restricted_kind (decl_kind_of d) ->
+  VEnvSound (d :: env) venv.
+Proof.
+  intros Hves Hfr Hres.
+  apply VEnvSound_prepend_restricted_shadow; [exact Hves | | exact Hres].
+  intros d0 Hf. rewrite Hfr in Hf. discriminate.
+Qed.
+
+Lemma VEnvSound_prepend_restricted_list_any env venv ds :
+  VEnvSound env venv ->
+  Forall (fun d => find_decl (decl_name d) env = None /\ is_restricted_kind (decl_kind_of d)) ds ->
+  VEnvSound (ds ++ env) venv.
+Proof.
+  intros Hves. induction ds as [|d rest IH]; simpl; [intros _; exact Hves |].
+  intros Hall. inversion Hall as [| ? ? [Hfr Hres] Hrest]; subst.
+  apply VEnvSound_prepend_restricted_shadow; [exact (IH Hrest) | | exact Hres].
+  intros d0 Hf.
+  clear -Hfr Hrest Hf.
+  induction rest as [|r rs IHr]; simpl in Hf.
+  - rewrite Hfr in Hf. discriminate.
+  - inversion Hrest as [| ? ? [_ Hr_res] Hrs]; subst.
+    destruct (name_eqb (decl_name d) (decl_name r)).
+    + inversion Hf; subst d0; exact Hr_res.
+    + exact (IHr Hrs Hf).
 Qed.
 
 Lemma find_decl_safety_environment_none mode env n :
@@ -1260,26 +1353,36 @@ Proof.
   intros d [Hfr Hrk]. split; [exact (@find_decl_safety_environment_none mode env (decl_name d) Hfr) | exact Hrk].
 Qed.
 
-(* Unsafe inductives leave the safe semantic `venv` completely untouched *)
+(* Unsafe inductives leave the safe semantic `venv` AND `VEnvSound` completely untouched *)
 Theorem admit_inductive_extended_unsafe_sound fuel env venv types ctors recs next :
   VEnvSound env venv ->
   inductive_input_unsafe types = true ->
   admit_inductive_extended fuel env types ctors recs = Accept next ->
   VEnvWF venv /\
+  VEnvSound next venv /\
   exists added,
     next = added ++ env /\
-    Forall (fun d => match decl_kind_of d with DUnsafe _ => True | _ => False end) added.
+    Forall (fun d => find_decl (decl_name d) env = None /\
+                     match decl_kind_of d with DUnsafe _ => True | _ => False end) added.
 Proof.
   intros Hves Huns Hadm.
-  split; [exact (ves_wf Hves) |].
   unfold admit_inductive_extended in Hadm. rewrite Huns in Hadm.
   destruct (admit_inductive_nested fuel (safety_environment InputUnsafe env) types ctors recs)
     as [checked| |] eqn:Hchk; cbn [bind] in Hadm; try discriminate.
   inversion Hadm; subst next; clear Hadm.
-  eexists. split; [reflexivity |].
-  apply Forall_map. apply Forall_forall. intros d _.
-  unfold mark_unsafe_inductive; simpl.
-  exact I.
+  set (added := map mark_unsafe_inductive
+                  (filter (fun d => match find_decl (decl_name d) env with None => true | _ => false end) checked)).
+  assert (Hadded : Forall (fun d => find_decl (decl_name d) env = None /\
+                                    match decl_kind_of d with DUnsafe _ => True | _ => False end) added).
+  { unfold added. apply Forall_map. apply Forall_forall. intros d Hin.
+    apply filter_In in Hin as [_ Hfilt].
+    unfold mark_unsafe_inductive; simpl.
+    split; [destruct (find_decl (decl_name d) env); [discriminate | reflexivity] | exact I]. }
+  assert (Hves' : VEnvSound (added ++ env) venv).
+  { apply VEnvSound_prepend_restricted_list_any; [exact Hves |].
+    eapply Forall_impl; [| exact Hadded].
+    intros d [Hfr Hk]. split; [exact Hfr | destruct (decl_kind_of d); try contradiction; exact I]. }
+  split; [exact (ves_wf Hves) | split; [exact Hves' | exists added; split; [reflexivity | exact Hadded]]].
 Qed.
 
 (* ========================================================================= *)
@@ -1367,6 +1470,8 @@ Theorem admit_quotient_sound fuel env venv n ps ty kind next :
        venv_add_quot venv = Some venv_q /\
        venv_ordered venv venv_q /\
        VEnvWF venv_q /\
+       (forall U G u1 u2, VCtxWF venv_q U G -> VIsDefEqU venv_q U G (VSort u1) (VSort u2) -> vlevel_equiv u1 u2) /\
+       (forall U G u A B, VCtxWF venv_q U G -> VIsDefEqU venv_q U G (VSort u) (VForallE A B) -> False) /\
        venv_constants venv_q q_name = Some quotConst /\
        venv_constants venv_q q_mk_name = Some quotMkConst /\
        venv_constants venv_q q_lift_name = Some quotLiftConst /\
@@ -1396,6 +1501,8 @@ Proof.
     + exact Hadd.
     + exact (addQuot_ordered Hadd).
     + exact (proj1 (addQuot_WF (ves_wf Hves) Hqr Hadd)).
+    + exact (DefEqInjectivity_add_quot_sort_inv (ves_wf Hves) Hqr Hadd (ves_inj Hves)).
+    + exact (DefEqInjectivity_add_quot_sort_forallE_inv (ves_wf Hves) Hqr Hadd (ves_inj Hves)).
     + exact (addQuot_quot Hadd).
     + exact (addQuot_quotMk Hadd).
     + exact (addQuot_quotLift Hadd).
@@ -1446,6 +1553,7 @@ Theorem batch_dag_sound hash fuel (s next : indexed_state hash) venv kind budget
     vclosed (vc_type ci) /\
     venv_ordered venv venv' /\
     VEnvWF venv' /\
+    DefEqInjectivity venv' /\
     venv_constants venv' (decl_name d) = Some ci /\
     VEnvNamesAligned (state_environment next) venv'.
 Proof.
@@ -1458,7 +1566,7 @@ Proof.
   destruct (scope_ref (arena_scope arena) tr) as [sty| |]; simpl in Href; try discriminate.
   destruct (scope_ref (arena_scope arena) br) as [sbody| |]; simpl in Href; try discriminate.
   destruct (admit_sound Hves Halign Href)
-    as [d [ci [venv' [Hnext [Hfr [Huv [Htr [His [Hcl [Hord [Hwf' [Hc' [Halign' _]]]]]]]]]]]]].
+    as [d [ci [venv' [Hnext [Hfr [Huv [Htr [His [Hcl [Hord [Hwf' [Hinj' [Hc' [Halign' _]]]]]]]]]]]]]].
   exists d, ci, venv'. split_and; assumption.
 Qed.
 
@@ -1469,7 +1577,8 @@ Theorem batch_ordinary_sound hash fuel (s next : indexed_state hash) venv input 
   state_step fuel s (BatchOrdinary input) = Accept next ->
   exists venv',
     venv_ordered venv venv' /\
-    VEnvWF venv'.
+    VEnvWF venv' /\
+    DefEqInjectivity venv'.
 Proof.
   intros Hves Halign Hstep.
   pose proof (state_step_refines fuel s (BatchOrdinary input)) as Href.
@@ -1477,21 +1586,21 @@ Proof.
   symmetry in Href.
   destruct input as [n ps ty [|] | hints n ps ty val [| |] | n ps ty body | n ps ty val [|] |].
   - destruct (admit_extended_restricted_sound (input := InputAxiom n ps ty true) Hves I Href) as [_ Hwf'].
-    exists venv. split; [apply venv_ordered_refl | exact Hwf'].
-  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' _]]]]]]]]]]].
-    exists venv'. split; assumption.
-  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' _]]]]]]]]]]].
-    exists venv'. split; assumption.
+    exists venv. split; [apply venv_ordered_refl | split; [exact Hwf' | exact (ves_inj Hves)]].
+  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' [Hinj' _]]]]]]]]]]]].
+    exists venv'. split_and; assumption.
+  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' [Hinj' _]]]]]]]]]]]].
+    exists venv'. split_and; assumption.
   - destruct (admit_extended_restricted_sound (input := InputDefinition hints n ps ty val InputPartial) Hves I Href) as [_ Hwf'].
-    exists venv. split; [apply venv_ordered_refl | exact Hwf'].
+    exists venv. split; [apply venv_ordered_refl | split; [exact Hwf' | exact (ves_inj Hves)]].
   - destruct (admit_extended_restricted_sound (input := InputDefinition hints n ps ty val InputUnsafe) Hves I Href) as [_ Hwf'].
-    exists venv. split; [apply venv_ordered_refl | exact Hwf'].
-  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' _]]]]]]]]]]].
-    exists venv'. split; assumption.
+    exists venv. split; [apply venv_ordered_refl | split; [exact Hwf' | exact (ves_inj Hves)]].
+  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' [Hinj' _]]]]]]]]]]]].
+    exists venv'. split_and; assumption.
   - destruct (admit_extended_restricted_sound (input := InputOpaque n ps ty val true) Hves I Href) as [_ Hwf'].
-    exists venv. split; [apply venv_ordered_refl | exact Hwf'].
-  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' _]]]]]]]]]]].
-    exists venv'. split; assumption.
+    exists venv. split; [apply venv_ordered_refl | split; [exact Hwf' | exact (ves_inj Hves)]].
+  - destruct (admit_sound Hves Halign Href) as [_ [_ [venv' [_ [_ [_ [_ [_ [_ [Hord [Hwf' [Hinj' _]]]]]]]]]]]].
+    exists venv'. split_and; assumption.
   - simpl in Href. discriminate.
 Qed.
 
@@ -1523,18 +1632,30 @@ Proof.
   - inversion Htx; subst. split; [reflexivity | split; [exact Hves | exact (ves_wf Hves)]].
 Qed.
 
-(* End-to-end pure declaration stream soundness starting from `initial_state`! *)
-Definition pure_request (fuel : nat) (req : admission_batch) : Prop :=
+(* End-to-end unified declaration stream soundness starting from `initial_state`!
+   Covers ALL `BatchDag` (definitions incl. safe `DPrimitive`, theorems, opaques),
+   ALL `BatchOrdinary` (safe & restricted axioms/definitions/primitives/theorems/opaques),
+   ALL `BatchMutual` blocks, and ALL unsafe `BatchInductive` blocks — with ZERO
+   vacuous `forall v, VEnvWF v -> DefEqInjectivity v` premise (requires ONLY
+   `DefEqInjectivity venv_empty` on the empty environment)! *)
+Definition unified_request (req : admission_batch) : Prop :=
   match req with
-  | BatchOrdinary input =>
-      match input with
-      | InputDefinition hints n ps ty body InputSafe =>
-          forall env, classify_primitive fuel env n ps ty body = Accept None
-      | _ => True
-      end
+  | BatchDag _ _ _ _ _ _ _ => True
+  | BatchOrdinary _ => True
+  | BatchMutual _ => True
+  | BatchInductive types _ _ => inductive_input_unsafe types = true
+  | BatchQuotient _ _ _ _ => False
+  end.
+
+Definition pure_request (req : admission_batch) : Prop :=
+  match req with
+  | BatchOrdinary _ => True
   | BatchMutual _ => True
   | _ => False
   end.
+
+Lemma pure_request_unified req : pure_request req -> unified_request req.
+Proof. destruct req; simpl; auto. Qed.
 
 Lemma admit_extended_restricted_pure_step fuel env venv input mid :
   PureConstEnv env ->
@@ -1586,9 +1707,8 @@ Proof.
     destruct (name_eqb m (decl_name d)); [discriminate | exact (Halign m Hm)].
 Qed.
 
-Theorem reference_stream_pure_sound fuel requests :
-  (forall v, VEnvWF v -> DefEqInjectivity v) ->
-  Forall (pure_request fuel) requests ->
+Theorem reference_stream_unified_sound fuel requests :
+  Forall unified_request requests ->
   forall env venv next,
     PureConstEnv env ->
     VEnvSound env venv ->
@@ -1601,7 +1721,6 @@ Theorem reference_stream_pure_sound fuel requests :
       VEnvSound next venv' /\
       VEnvNamesAligned next venv'.
 Proof.
-  intros Hinj_all.
   induction requests as [|req rest IH]; intros Hall env venv next Hpure Hves Halign Hstr;
     simpl in Hstr.
   - inversion Hstr; subst next.
@@ -1614,20 +1733,30 @@ Proof.
       VEnvWF venv1 /\
       VEnvSound mid venv1 /\
       VEnvNamesAligned mid venv1).
-    { destruct req as [|inp| | |inps]; try contradiction; simpl in Hstep.
-      - destruct inp as [n ps ty [|] | hints n ps ty val [| |] | n ps ty body | n ps ty val [|] |].
+    { destruct req as [kind budget n ps rows tr br|inp|qn qps qty qk|types ctors recs|inps];
+        try contradiction; simpl in Hstep.
+      - (* BatchDag *)
+        rewrite combined_guarded_refines_new_ordinary in Hstep.
+        unfold new_ordinary_decode_admit in Hstep.
+        destruct (arena_build empty_arena rows) as [arena| |]; simpl in Hstep; try discriminate.
+        destruct (scope_ref (arena_scope arena) tr) as [sty| |]; simpl in Hstep; try discriminate.
+        destruct (scope_ref (arena_scope arena) br) as [sbody| |]; simpl in Hstep; try discriminate.
+        destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep)
+          as [venv1 [Hp1 [Ho1 [Hw1 [Ha1 Hs1]]]]].
+        exists venv1. split_and; assumption.
+      - (* BatchOrdinary *)
+        destruct inp as [n ps ty [|] | hints n ps ty val [| |] | n ps ty body | n ps ty val [|] |].
         + (* InputAxiom unsafe *)
           exists venv.
           exact (admit_extended_restricted_pure_step (input := InputAxiom n ps ty true) Hpure Hves Halign I Hstep).
         + (* InputAxiom safe *)
-          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep (fun _ _ _ _ _ H => ltac:(discriminate)))
+          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep)
             as [venv1 [Hp1 [Ho1 [Hw1 [Ha1 Hs1]]]]].
-          exists venv1. split_and; [exact Hp1 | exact Ho1 | exact Hw1 | exact (Hs1 (Hinj_all _ Hw1)) | exact Ha1].
-        + (* InputDefinition InputSafe *)
-          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep
-                      (fun n0 ps0 ty0 b0 h0 Heq => ltac:(inversion Heq; subst; exact (Hreq env))))
+          exists venv1. split_and; assumption.
+        + (* InputDefinition InputSafe — covers BOTH DDefinition AND authenticated DPrimitive *)
+          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep)
             as [venv1 [Hp1 [Ho1 [Hw1 [Ha1 Hs1]]]]].
-          exists venv1. split_and; [exact Hp1 | exact Ho1 | exact Hw1 | exact (Hs1 (Hinj_all _ Hw1)) | exact Ha1].
+          exists venv1. split_and; assumption.
         + (* InputDefinition InputPartial *)
           exists venv.
           exact (admit_extended_restricted_pure_step (input := InputDefinition hints n ps ty val InputPartial) Hpure Hves Halign I Hstep).
@@ -1635,17 +1764,31 @@ Proof.
           exists venv.
           exact (admit_extended_restricted_pure_step (input := InputDefinition hints n ps ty val InputUnsafe) Hpure Hves Halign I Hstep).
         + (* InputTheorem *)
-          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep (fun _ _ _ _ _ H => ltac:(discriminate)))
+          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep)
             as [venv1 [Hp1 [Ho1 [Hw1 [Ha1 Hs1]]]]].
-          exists venv1. split_and; [exact Hp1 | exact Ho1 | exact Hw1 | exact (Hs1 (Hinj_all _ Hw1)) | exact Ha1].
+          exists venv1. split_and; assumption.
         + (* InputOpaque unsafe *)
           exists venv.
           exact (admit_extended_restricted_pure_step (input := InputOpaque n ps ty val true) Hpure Hves Halign I Hstep).
         + (* InputOpaque safe *)
-          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep (fun _ _ _ _ _ H => ltac:(discriminate)))
+          destruct (VEnvSound_pure_admit Hpure Hves Halign Hstep)
             as [venv1 [Hp1 [Ho1 [Hw1 [Ha1 Hs1]]]]].
-          exists venv1. split_and; [exact Hp1 | exact Ho1 | exact Hw1 | exact (Hs1 (Hinj_all _ Hw1)) | exact Ha1].
+          exists venv1. split_and; assumption.
         + simpl in Hstep. discriminate.
+      - (* BatchInductive unsafe *)
+        destruct (admit_inductive_extended_unsafe_sound Hves Hreq Hstep)
+          as [Hwf1 [Hves1 [added [Hmid_eq Hadded]]]].
+        exists venv. split_and; [| apply venv_ordered_refl | exact Hwf1 | exact Hves1 |].
+        + intros m d0 Hf. rewrite Hmid_eq in Hf.
+          clear -Hpure Hadded Hf.
+          induction added as [|a0 rest_a IHa]; simpl in Hf; [exact (Hpure _ _ Hf) |].
+          inversion Hadded as [| ? ? [_ Ha_k] Hrest_a]; subst.
+          destruct (name_eqb m (decl_name a0));
+            [inversion Hf; subst d0; destruct (decl_kind_of a0); try contradiction; exact I
+            | exact (IHa Hrest_a Hf)].
+        + intros m Hm. rewrite Hmid_eq in Hm.
+          clear -Halign Hm. induction added as [|a0 rest_a IHa]; simpl in Hm; [exact (Halign m Hm) |].
+          destruct (name_eqb m (decl_name a0)); [discriminate | exact (IHa Hm)].
       - (* BatchMutual *)
         destruct (admit_mutual_sound Hves Hstep) as [Hves1 Hwf1].
         assert (Hmut_info : exists gen,
@@ -1693,22 +1836,54 @@ Proof.
       exact Hwf2 | exact Hves2 | exact Halign2].
 Qed.
 
-Theorem state_stream_from_initial_sound fuel requests final :
-  (forall v, VEnvWF v -> DefEqInjectivity v) ->
-  Forall (pure_request fuel) requests ->
+Theorem reference_stream_pure_sound fuel requests :
+  Forall pure_request requests ->
+  forall env venv next,
+    PureConstEnv env ->
+    VEnvSound env venv ->
+    VEnvNamesAligned env venv ->
+    reference_stream fuel env requests = Accept next ->
+    exists venv',
+      PureConstEnv next /\
+      venv_ordered venv venv' /\
+      VEnvWF venv' /\
+      VEnvSound next venv' /\
+      VEnvNamesAligned next venv'.
+Proof.
+  intros Hall.
+  apply reference_stream_unified_sound.
+  eapply Forall_impl; [exact pure_request_unified | exact Hall].
+Qed.
+
+Theorem state_stream_unified_from_initial_sound fuel requests final :
+  DefEqInjectivity venv_empty ->
+  Forall unified_request requests ->
   state_stream fuel initial_state requests = Accept final ->
   exists venv',
     VEnvWF venv' /\
     VEnvSound (state_environment final) venv'.
 Proof.
-  intros Hinj_all Hall Hstr.
+  intros Hinj_empty Hall Hstr.
   pose proof (state_stream_refines fuel requests initial_state) as Href.
   rewrite Hstr in Href. unfold project_result in Href; simpl in Href.
   symmetry in Href.
-  destruct (reference_stream_pure_sound Hinj_all Hall PureConstEnv_empty
-              (VEnvSound_empty (Hinj_all _ VEnvWF_empty)) VEnvNamesAligned_empty Href)
+  destruct (reference_stream_unified_sound Hall PureConstEnv_empty
+              (VEnvSound_empty Hinj_empty) VEnvNamesAligned_empty Href)
     as [venv' [_ [_ [Hwf' [Hves' _]]]]].
   exists venv'. split; assumption.
+Qed.
+
+Theorem state_stream_from_initial_sound fuel requests final :
+  DefEqInjectivity venv_empty ->
+  Forall pure_request requests ->
+  state_stream fuel initial_state requests = Accept final ->
+  exists venv',
+    VEnvWF venv' /\
+    VEnvSound (state_environment final) venv'.
+Proof.
+  intros Hinj_empty Hall Hstr.
+  eapply state_stream_unified_from_initial_sound; [exact Hinj_empty | | exact Hstr].
+  eapply Forall_impl; [exact pure_request_unified | exact Hall].
 Qed.
 
 Print Assumptions check_header_sound.
@@ -1721,6 +1896,7 @@ Print Assumptions classify_primitive_sound.
 Print Assumptions checked_constant_sound_aligned.
 Print Assumptions admit_sound.
 Print Assumptions VEnvSound_pure_admit.
+Print Assumptions VEnvSound_prepend_restricted_shadow.
 Print Assumptions VEnvSound_prepend_restricted.
 Print Assumptions admit_extended_restricted_sound.
 Print Assumptions admit_mutual_sound.
@@ -1737,5 +1913,7 @@ Print Assumptions batch_dag_sound.
 Print Assumptions batch_ordinary_sound.
 Print Assumptions batch_mutual_sound.
 Print Assumptions transaction_preserves_soundness.
+Print Assumptions reference_stream_unified_sound.
 Print Assumptions reference_stream_pure_sound.
+Print Assumptions state_stream_unified_from_initial_sound.
 Print Assumptions state_stream_from_initial_sound.

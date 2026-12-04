@@ -118,7 +118,10 @@ SubstTheory.v
 StrongTyping.v
 EnvDeclTheory.v
 PatternConfluence.v
+InjectivityPreservation.v
 CachedChecker.v
 VerifyExpr.v
 VerifyTypeChecker.v
 VerifyEnvironment.v
+VerifyCachedCore.v
+VerifyCachedChecker.v

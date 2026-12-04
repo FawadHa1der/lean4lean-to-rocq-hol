@@ -228,7 +228,7 @@
 
   function renderOverview() {
     const el = document.getElementById("view-overview");
-    const { meta, metrics, layers, derivation_trees, cross_verification_findings } = state.atlas;
+    const { meta, metrics, layers, derivation_trees, cross_verification_findings, arena } = state.atlas;
 
     const showRocq = state.lens !== "hol";
     const showHol = state.lens !== "rocq";
@@ -242,9 +242,10 @@
             This interactive atlas documents the complete formalization of Mario Carneiro's
             <a href="${esc(meta.upstream_url)}" target="_blank" rel="noopener noreferrer"><code>digama0/lean4lean</code></a>
             inside <strong>Rocq ${esc(meta.toolchains.rocq)}</strong> and <strong>HOL Light ${esc(meta.toolchains.hol_light)}</strong>
-            — spanning executable 13-constructor Lean 4.33/4.36 kernels, the full declarative <code class="inline-code">Theory/</code> metatheory,
-            and end-to-end <code class="inline-code">Verify/</code> soundness proofs. Start with the 4-layer architecture below, or drill down
-            to any theorem's exact source lines on GitHub.
+            — spanning executable 13-constructor Lean 4.33/4.36 kernels, the full declarative <code class="inline-code">Theory/</code> metatheory
+            with vacuity-free <code class="inline-code">DefEqInjectivity</code> preservation, and end-to-end <code class="inline-code">Verify/</code> soundness proofs
+            including the extracted production <code class="inline-code">CachedChecker.v</code> binary. Start with the 4-layer architecture below,
+            or drill down to any theorem's exact source lines on GitHub.
           </p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary" id="hero-open-trees">Explore Proof Derivation Trees →</button>
@@ -269,23 +270,23 @@
             <div class="ledger-row">
               <div class="ledger-label">
                 <strong>HOL Light 3.1.0 (v3)</strong>
-                <small>${fmtNum(metrics.hol.lines)} lines · 390 Verify thms · AXIOMS=3 (0 added)</small>
+                <small>${fmtNum(metrics.hol.lines)} lines · ${fmtNum(metrics.hol.session3_theorems || metrics.hol.verify_theorems)} Session-3 thms · AXIOMS=3 (0 added)</small>
               </div>
               <div class="ledger-value hol">${metrics.hol.modules} / ${metrics.hol.modules} .ml</div>
             </div>
             <div class="ledger-row">
               <div class="ledger-label">
                 <strong>Live Lean 4.36.0 Kernel Arena</strong>
-                <small>30/30 bugs rejected · 183/183 non-perf · 0 wrong verdicts</small>
+                <small>40/40 bad/bugs rejected · 141/141 tutorial · 0 wrong verdicts</small>
               </div>
-              <div class="ledger-value verified">215 / 225 PASS</div>
+              <div class="ledger-value verified">${arena.rocq_live.passed} / ${arena.rocq_live.total_cases} PASS</div>
             </div>
             <div class="ledger-row">
               <div class="ledger-label">
                 <strong>HOL v3 Theorem-Producing Cases</strong>
-                <small>104/104 in-prover entries · 11/12 live Arena smoke</small>
+                <small>${metrics.hol.entry_cases}/${metrics.hol.entry_cases} in-prover entries · ${arena.hol_v3_live.passed}/${arena.hol_v3_live.total_smoke} live Arena smoke</small>
               </div>
-              <div class="ledger-value verified">0 wrong verdicts</div>
+              <div class="ledger-value verified">0 wrong · 0 timeouts</div>
             </div>
             <div class="ledger-row">
               <div class="ledger-label">
@@ -339,7 +340,7 @@
           <span class="section-eyebrow">Goal-Directed Walkthroughs</span>
           <h2 class="section-title" id="journeys-heading">Six flagship proof chains — start from a question, expand to source lines</h2>
           <p class="section-lead">
-            Instead of reading 107,000 lines top-to-bottom, pick any core guarantee below to inspect how the conclusion reduces step-by-step to verified lemmas and definitions.
+            Instead of reading ${fmtNum(metrics.total_verified_lines)} lines top-to-bottom, pick any core guarantee below to inspect how the conclusion reduces step-by-step to verified lemmas and definitions.
           </p>
         </div>
         <div class="journeys-grid">
@@ -370,7 +371,7 @@
           <span class="section-eyebrow">Why Dual Independent Formalization Matters</span>
           <h2 class="section-title" id="cross-heading">Real specification &amp; kernel defects caught by cross-verifying Rocq, HOL Light, and Live Arena</h2>
           <p class="section-lead">
-            Formalizing the exact same Lean 4 kernel in Intensional Type Theory (Rocq) and Classical Higher-Order Logic (HOL Light) — then testing against 225 live Lean 4.36.0 Arena exports — exposed genuine bugs that single-prover or paper-only reviews miss.
+            Formalizing the exact same Lean 4 kernel in Intensional Type Theory (Rocq) and Classical Higher-Order Logic (HOL Light) — then testing against ${arena.rocq_live.total_cases} live Lean 4.36.0 Arena exports — exposed genuine bugs and vacuity hazards that single-prover or paper-only reviews miss.
           </p>
         </div>
         <div class="findings-grid">
@@ -1269,7 +1270,7 @@
   function renderTheoremSearch(container) {
     container.innerHTML = `
       <div class="filter-bar">
-        <input type="search" class="text-input" id="sym-search" placeholder="Search 6,700+ theorems &amp; defs (e.g. church_rosser, VEnvSound, quot, 974, substDF)…" value="${esc(state.symbolQuery)}" />
+        <input type="search" class="text-input" id="sym-search" placeholder="Search 7,500+ theorems &amp; defs (e.g. church_rosser, VEnvSound, cached_stream, 976, substDF)…" value="${esc(state.symbolQuery)}" />
         <select class="select-input" id="sym-prover">
           <option value="all" ${state.symbolProver === "all" ? "selected" : ""}>Both Provers</option>
           <option value="rocq" ${state.symbolProver === "rocq" ? "selected" : ""}>Rocq (.v)</option>
@@ -1376,7 +1377,7 @@
         <h2 class="section-title">Trust boundaries, reproducible zero-axiom audits, and live Lean 4.36.0 Arena results</h2>
         <p class="section-lead">
           Convincing a skeptical formal-methods reviewer requires showing <em>both</em> what is machine-checked with zero axioms
-          and exactly where the trusted computing base (TCB) and open boundaries sit.
+          and exactly where the trusted computing base (TCB) and foundational boundaries sit.
         </p>
       </div>
 
@@ -1407,7 +1408,7 @@
       <section aria-labelledby="scope-heading">
         <div class="section-header">
           <span class="section-eyebrow">Radical Engineering Transparency · GAP_ANALYSIS.md §3</span>
-          <h2 class="section-title" id="scope-heading">Honest remaining scope boundaries</h2>
+          <h2 class="section-title" id="scope-heading">Inherent foundational &amp; runtime TCB boundaries</h2>
         </div>
         <div class="scope-grid">
           ${trust_boundaries.transparent_scope
@@ -1466,7 +1467,7 @@
             <span class="badge badge-rocq">Rocq Extracted Binary · build/rocq-check</span>
             <h3>${arena.rocq_live.passed} / ${arena.rocq_live.total_cases} Live Exports PASS</h3>
             <p style="font-size:0.84rem;color:var(--ink-secondary);margin:0 0 14px;">
-              <strong>${arena.rocq_live.wrong_verdicts} wrong verdicts</strong> · <strong>${arena.rocq_live.declines} declines</strong> · ${arena.rocq_live.timeouts} extreme <code class="inline-code">perf/*</code> timeouts at ${arena.rocq_live.timeout_limit_sec}s.
+              <strong>${arena.rocq_live.wrong_verdicts} wrong verdicts</strong> · <strong>${arena.rocq_live.declines} safe fuel decline</strong> · ${arena.rocq_live.timeouts} extreme <code class="inline-code">perf/*</code> timeouts at ${arena.rocq_live.timeout_limit_sec}s.
             </p>
             ${arena.rocq_live.categories
               .map((cat) => {
@@ -1519,7 +1520,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
             <div>
               <h3 style="font-family:var(--font-serif);font-size:1.35rem;margin:0 0 4px;">Real Lean Kernel Soundness Exploits Caught (Documented from <a href="${esc(arena.manifest_url)}" target="_blank" rel="noopener noreferrer">arena/manifest.json ↗</a>)</h3>
-              <p style="margin:0;font-size:0.86rem;color:var(--ink-secondary);">All 30/30 live <code class="inline-code">bugs/*</code> exports are rejected with 0 wrong verdicts. Below are the ${arena.documented_bugs.length} pinned manifest exploits with full descriptions.</p>
+              <p style="margin:0;font-size:0.86rem;color:var(--ink-secondary);">All 40/40 live <code class="inline-code">bad/bugs/*</code> exports are rejected with 0 wrong verdicts. Below are the ${arena.documented_bugs.length} pinned manifest exploits with full descriptions.</p>
             </div>
             <input type="search" class="text-input" id="bug-filter-input" placeholder="Filter soundness bugs (e.g. imax, proj, rec, ctor)…" value="${esc(state.bugFilter)}" style="max-width:320px;" />
           </div>
@@ -1549,7 +1550,7 @@
       <section aria-labelledby="history-heading">
         <div class="section-header">
           <span class="section-eyebrow">Derivation Provenance · Git History</span>
-          <h2 class="section-title" id="history-heading">7-Milestone End-to-End Derivation Timeline</h2>
+          <h2 class="section-title" id="history-heading">${milestones.length}-Milestone End-to-End Derivation Timeline</h2>
           <p class="section-lead">
             Every milestone was independently verified with zero axioms and committed to <a href="${esc(meta.docs.port_report)}" target="_blank" rel="noopener noreferrer">END_TO_END_PORT_REPORT.md ↗</a>.
           </p>

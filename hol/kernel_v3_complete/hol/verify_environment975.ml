@@ -5,12 +5,13 @@
    kernel (`ordinary_admission607.ml`, `ordinary_admission620.ml`,
    `safety_admission624.ml`, `quotient_admission608.ml`,
    `quotient_transaction963.ml`, `inductive_safety633.ml`, `fuel_config965.ml`,
-   `file_driver642.ml`) against `l4_venv_wf966`, `l4_venv_sound973`, and
-   `env_decl_theory971.ml`.
+   `file_driver642.ml`) against `l4_venv_wf966`, `l4_venv_sound973`,
+   `env_decl_theory971.ml`, and `injectivity_preservation976.ml`.
 
    Direct 1-to-1 port of `rocq/VerifyEnvironment.v`. Zero new axioms. *)
 
 needs "hol/verify_typechecker974.ml";;
+needs "hol/injectivity_preservation976.ml";;
 needs "hol/file_driver642.ml";;
 needs "hol/quotient_transaction963.ml";;
 needs "hol/primitive_properties620.ml";;
@@ -439,6 +440,7 @@ let l4_checked_constant_sound_aligned975 = prove
      l4_vclosedN961 (l4_vc_type961 ci) 0 /\
      l4_venv_ordered961 venv venv' /\
      l4_venv_wf966 venv' /\
+     l4_defeq_injectivity972 venv' /\
      l4_venv_lookup_const961 venv' n ci /\
      l4_venv_names_aligned975 next venv' /\
      (match body with
@@ -489,6 +491,11 @@ let l4_checked_constant_sound_aligned975 = prove
   SUBGOAL_THEN `l4_venv_wf966 venv1 /\ l4_venv_ordered961 venv venv1 /\
                 l4_venv_lookup_const961 venv1 n ci` STRIP_ASSUME_TAC THENL
   [ASM_MESON_TAC [l4_venv_add_const_wf971;l4_venv_add_const_self971]; ALL_TAC] THEN
+  SUBGOAL_THEN `l4_defeq_injectivity972 venv1` ASSUME_TAC THENL
+  [MATCH_MP_TAC l4_defeq_injectivity_add_const976 THEN
+   MAP_EVERY EXISTS_TAC [`venv:l4_venv961`;`n:l4_name`;`ci:l4_vconstant961`] THEN
+   ASM_REWRITE_TAC [];
+   ALL_TAC] THEN
   SUBGOAL_THEN `l4_vclosedN961 ty' 0` ASSUME_TAC THENL
   [UNDISCH_TAC `l4_vconstant_wf966 venv ci` THEN EXPAND_TAC "ci" THEN
    REWRITE_TAC [l4_vconstant_wf966;l4_vc_type961] THEN MESON_TAC [];
@@ -558,6 +565,7 @@ let l4_checked_constant_sound_aligned975 = prove
      `?venv2.
         l4_venv_ordered961 venv venv2 /\
         l4_venv_wf966 venv2 /\
+        l4_defeq_injectivity972 venv2 /\
         l4_venv_lookup_const961 venv2 n ci /\
         l4_venv_names_aligned975 (CONS (L4KDeclaration493 n ps ty (SOME a) kind L4KHintOpaque493) env) venv2 /\
         l4_vhas_type961 venv2 (LENGTH ps) [] val' ty' /\
@@ -578,6 +586,10 @@ let l4_checked_constant_sound_aligned975 = prove
     REPEAT CONJ_TAC THENL
     [MATCH_MP_TAC l4_venv_ordered_trans961 THEN EXISTS_TAC `venv1:l4_venv961` THEN ASM_REWRITE_TAC [];
      ASM_REWRITE_TAC [];
+     MATCH_MP_TAC l4_defeq_injectivity_add_def976 THEN
+     EXISTS_TAC `venv:l4_venv961` THEN EXPAND_TAC "dv" THEN
+     ASM_REWRITE_TAC [l4_vdv_name971;l4_vdv_const971;l4_vdef_val_wf971;l4_vdv_uvars971;
+                      l4_vdv_type971;l4_vdv_value971];
      ASM_REWRITE_TAC [l4_venv_add_defeq_lookup971];
      REWRITE_TAC [l4_venv_names_aligned975;l4_venv_contains971;l4_venv_add_defeq_lookup971] THEN
      USE_THEN "Halign1" (ACCEPT_TAC o REWRITE_RULE [l4_venv_names_aligned975;l4_venv_contains971]);
@@ -628,6 +640,7 @@ let l4_admit620_sound975 = prove
      l4_vclosedN961 (l4_vc_type961 ci) 0 /\
      l4_venv_ordered961 venv venv' /\
      l4_venv_wf966 venv' /\
+     l4_defeq_injectivity972 venv' /\
      l4_venv_lookup_const961 venv' (l4_kdecl_name493 d) ci /\
      l4_venv_names_aligned975 next venv' /\
      (match (l4_kdecl_kind493 d, l4_kdecl_value493 d) with
@@ -752,6 +765,12 @@ let l4_admit620_sound975 = prove
    SUBGOAL_THEN `l4_venv_ordered961 venv venv2` ASSUME_TAC THENL
    [MATCH_MP_TAC l4_venv_ordered_trans961 THEN EXISTS_TAC `venv1:l4_venv961` THEN ASM_REWRITE_TAC [];
     ALL_TAC] THEN
+   SUBGOAL_THEN `l4_defeq_injectivity972 venv2` ASSUME_TAC THENL
+   [EXPAND_TAC "venv2" THEN MATCH_MP_TAC l4_defeq_injectivity_add_def976 THEN
+    EXISTS_TAC `venv:l4_venv961` THEN EXPAND_TAC "dv" THEN
+    ASM_REWRITE_TAC [l4_vdv_name971;l4_vdv_const971;l4_vdef_val_wf971;l4_vdv_uvars971;
+                     l4_vdv_type971;l4_vdv_value971];
+    ALL_TAC] THEN
    ABBREV_TAC `knd = (match prim with SOME op -> L4KDPrimitive493 op | NONE -> L4KDDefinition493)` THEN
    ABBREV_TAC `d = L4KDeclaration493 a1 a2 a3 (SOME a4) knd a0` THEN
    SUBGOAL_THEN `l4_env_extends975 env (CONS d env)` (LABEL_TAC "Hext") THENL
@@ -852,7 +871,10 @@ let l4_admit620_sound975 = prove
    ASM_REWRITE_TAC [l4_kdecl_name493;l4_kdecl_params493;l4_kdecl_type493;
                     l4_kdecl_value493;l4_kdecl_kind493;l4_env_dis975]]);;
 
-(* Pure-constant environments *)
+(* Pure-constant environments (including authenticated primitive definitions;
+   since `Nat`/`Bool` are not inductives here, `core_nat_ready`, `core_bool_ready`,
+   and `core_string_ready` are all false, and `l4_defeq_injectivity972` is preserved
+   unconditionally across `l4_admit620`). *)
 let l4_pure_const_env975 = new_definition
  `l4_pure_const_env975 env <=>
    !n d. l4_kfind_decl493 env n = SOME d ==>
@@ -861,6 +883,7 @@ let l4_pure_const_env975 = new_definition
       | L4KDDefinition493 -> T
       | L4KDTheorem493 -> T
       | L4KDOpaque493 -> T
+      | L4KDPrimitive493 p -> T
       | L4KDUnsupported493 -> T
       | L4KDUnsafe493 r -> T
       | L4KDPartial493 -> T
@@ -890,53 +913,58 @@ let l4_pure_const_env_no_ctor975 = prove
 
 let l4_pure_const_env_prims975 = prove
  (`!env venv. l4_pure_const_env975 env ==> l4_has_primitives973 env venv`,
-  REPEAT STRIP_TAC THEN
-  SUBGOAL_THEN `~l4_core_nat_ready533 env /\ ~l4_core_bool_ready533 env /\ ~l4_core_string_ready533 env`
-    (fun th -> REWRITE_TAC [l4_has_primitives973;th]) THEN
-  REPEAT CONJ_TAC THENL
+  REPEAT GEN_TAC THEN DISCH_THEN (LABEL_TAC "Hpure") THEN
+  SUBGOAL_THEN `~l4_core_nat_ready533 env` ASSUME_TAC THENL
   [REWRITE_TAC [l4_core_nat_ready533] THEN
    l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_nat_name533` `a:l4_kdeclaration493` THEN
-   FIRST_ASSUM (MP_TAC o SPECL [`l4_core_nat_name533`;`a:l4_kdeclaration493`] o
-                REWRITE_RULE [l4_pure_const_env975]) THEN
+   USE_THEN "Hpure" (MP_TAC o SPECL [`l4_core_nat_name533`;`a:l4_kdeclaration493`] o
+                     REWRITE_RULE [l4_pure_const_env975]) THEN
    ASM_REWRITE_TAC [] THEN
    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 a` (cases "l4_kdecl_kind493")) THEN
    REWRITE_TAC [l4_env_dis975];
-   REWRITE_TAC [l4_core_bool_ready533] THEN
+   ALL_TAC] THEN
+  SUBGOAL_THEN `~l4_core_bool_ready533 env` ASSUME_TAC THENL
+  [REWRITE_TAC [l4_core_bool_ready533] THEN
    l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_bool_name533` `a:l4_kdeclaration493` THEN
-   FIRST_ASSUM (MP_TAC o SPECL [`l4_core_bool_name533`;`a:l4_kdeclaration493`] o
-                REWRITE_RULE [l4_pure_const_env975]) THEN
+   USE_THEN "Hpure" (MP_TAC o SPECL [`l4_core_bool_name533`;`a:l4_kdeclaration493`] o
+                     REWRITE_RULE [l4_pure_const_env975]) THEN
    ASM_REWRITE_TAC [] THEN
    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 a` (cases "l4_kdecl_kind493")) THEN
    REWRITE_TAC [l4_env_dis975];
-   REWRITE_TAC [l4_core_string_ready533] THEN
+   ALL_TAC] THEN
+  SUBGOAL_THEN `~l4_core_string_ready533 env` ASSUME_TAC THENL
+  [REWRITE_TAC [l4_core_string_ready533] THEN
    l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_char_of_nat533` `a:l4_kdeclaration493` THEN
    l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_string_of_list533` `a':l4_kdeclaration493` THEN
-   FIRST_ASSUM (MP_TAC o SPECL [`l4_core_char_of_nat533`;`a:l4_kdeclaration493`] o
-                REWRITE_RULE [l4_pure_const_env975]) THEN
-   ASM_REWRITE_TAC [] THEN
    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 a` (cases "l4_kdecl_kind493")) THEN
-   REWRITE_TAC [l4_env_dis975]]);;
+   REWRITE_TAC [l4_env_dis975] THEN
+   l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 a'` (cases "l4_kdecl_kind493")) THEN
+   REWRITE_TAC [l4_env_dis975] THEN
+   REPEAT (fun (asl,w) ->
+     match find_terms (fun t -> is_var t && type_of t = `:l4_kprimitive493`) w with
+     | v::_ -> (l4_subst_cases_tac974 (SPEC v (cases "l4_kprimitive493")) THEN
+                REWRITE_TAC [l4_env_dis975]) (asl,w)
+     | [] -> FAIL_TAC "no prim" (asl,w)) THEN
+   ASM_REWRITE_TAC [];
+   ALL_TAC] THEN
+  ASM_REWRITE_TAC [l4_has_primitives973]);;
 
 let l4_venv_sound_pure_admit975 = prove
  (`!fuel env venv input next.
    l4_pure_const_env975 env /\
    l4_venv_sound973 env venv /\
    l4_venv_names_aligned975 env venv /\
-   l4_admit620 fuel env input = L4KAccept491 next /\
-   (!hints n ps ty body.
-     input = L4InputDefinition607 hints n ps ty body L4InputSafe607 ==>
-     l4_classify_primitive620 fuel env n ps ty body = L4KAccept491 NONE) ==>
+   l4_admit620 fuel env input = L4KAccept491 next ==>
    ?venv'.
      l4_pure_const_env975 next /\
      l4_venv_ordered961 venv venv' /\
      l4_venv_wf966 venv' /\
      l4_venv_names_aligned975 next venv' /\
-     (l4_defeq_injectivity972 venv' ==> l4_venv_sound973 next venv')`,
+     l4_venv_sound973 next venv'`,
   REPEAT GEN_TAC THEN
   DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hpure")
     (CONJUNCTS_THEN2 (LABEL_TAC "Hves")
-      (CONJUNCTS_THEN2 (LABEL_TAC "Halign")
-        (CONJUNCTS_THEN2 (LABEL_TAC "Hadm") (LABEL_TAC "Hnoprim"))))) THEN
+      (CONJUNCTS_THEN2 (LABEL_TAC "Halign") (LABEL_TAC "Hadm")))) THEN
   MP_TAC (SPECL [`fuel:num`;`env:l4_kdeclaration493 list`;`venv:l4_venv961`;
                  `input:l4_input_decl607`;`next:l4_kdeclaration493 list`] l4_admit620_sound975) THEN
   ASM_REWRITE_TAC [] THEN
@@ -949,8 +977,9 @@ let l4_venv_sound_pure_admit975 = prove
               (CONJUNCTS_THEN2 ASSUME_TAC
                 (CONJUNCTS_THEN2 (LABEL_TAC "Hord")
                   (CONJUNCTS_THEN2 (LABEL_TAC "Hwf'")
-                    (CONJUNCTS_THEN2 ASSUME_TAC
-                      (CONJUNCTS_THEN2 ASSUME_TAC (LABEL_TAC "Hval")))))))))))))) THEN
+                    (CONJUNCTS_THEN2 (LABEL_TAC "Hinj'")
+                      (CONJUNCTS_THEN2 ASSUME_TAC
+                        (CONJUNCTS_THEN2 ASSUME_TAC (LABEL_TAC "Hval"))))))))))))))) THEN
   REMOVE_THEN "Hnext" SUBST_ALL_TAC THEN
   SUBGOAL_THEN
     `match l4_kdecl_kind493 d with
@@ -958,6 +987,7 @@ let l4_venv_sound_pure_admit975 = prove
      | L4KDDefinition493 -> T
      | L4KDTheorem493 -> T
      | L4KDOpaque493 -> T
+     | L4KDPrimitive493 p -> T
      | L4KDUnsupported493 -> T
      | L4KDUnsafe493 r -> T
      | L4KDPartial493 -> T
@@ -973,13 +1003,16 @@ let l4_venv_sound_pure_admit975 = prove
     REWRITE_TAC [l4_kdecl_kind493;l4_env_dis975];
     (* Definition *)
     l4_subst_cases_tac974 (SPEC `a5:l4_input_safety607` (cases "l4_input_safety607")) THEN
-    REWRITE_TAC [l4_env_dis975] THEN
-    SUBGOAL_THEN `l4_classify_primitive620 fuel env a1 a2 a3 a4 = L4KAccept491 NONE`
-      (fun th -> REWRITE_TAC [th;l4_kr_bind491;l4_kr_bind_accept967;l4_env_dis975;LET_DEF;LET_END_DEF]) THENL
-    [USE_THEN "Hnoprim" (fun th -> MATCH_MP_TAC th THEN MESON_TAC []); ALL_TAC] THEN
-    STRIP_TAC THEN FIRST_X_ASSUM (MP_TAC o REWRITE_RULE [l4_env_dis975]) THEN
+    REWRITE_TAC [l4_env_dis975;l4_kr_bind_accept967] THEN
+    DISCH_THEN (X_CHOOSE_THEN `u1:1` (CONJUNCTS_THEN2 ASSUME_TAC
+      (X_CHOOSE_THEN `u2:1` (CONJUNCTS_THEN2 ASSUME_TAC
+        (X_CHOOSE_THEN `u3:1` (CONJUNCTS_THEN2 ASSUME_TAC
+          (X_CHOOSE_THEN `prim:(l4_kprimitive493)option` (CONJUNCTS_THEN2 ASSUME_TAC MP_TAC)))))))) THEN
+    REWRITE_TAC [LET_DEF;LET_END_DEF;l4_env_dis975] THEN
     DISCH_THEN (SUBST1_TAC o SYM) THEN
-    REWRITE_TAC [l4_kdecl_kind493;l4_env_dis975];
+    REWRITE_TAC [l4_kdecl_kind493] THEN
+    l4_subst_cases_tac974 (ISPEC `prim:(l4_kprimitive493)option` (cases "option")) THEN
+    REWRITE_TAC [l4_env_dis975];
     (* Theorem *)
     COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975;l4_kr_bind_accept967] THEN
     STRIP_TAC THEN FIRST_X_ASSUM (MP_TAC o REWRITE_RULE [l4_env_dis975]) THEN
@@ -1001,7 +1034,6 @@ let l4_venv_sound_pure_admit975 = prove
   SUBGOAL_THEN `l4_env_extends975 env (CONS d env)` (LABEL_TAC "Hext") THENL
   [MATCH_MP_TAC l4_env_extends_cons_fresh975 THEN ASM_REWRITE_TAC []; ALL_TAC] THEN
   EXISTS_TAC `venv':l4_venv961` THEN ASM_REWRITE_TAC [] THEN
-  DISCH_TAC THEN
   SUBGOAL_THEN `(!owner. l4_core_inductive532 (CONS d env) owner = NONE) /\
                 (!cn. l4_core_constructor532 (CONS d env) cn = NONE)` (LABEL_TAC "Hno_ic") THENL
   [ASM_MESON_TAC [l4_pure_const_env_no_ind975;l4_pure_const_env_no_ctor975]; ALL_TAC] THEN
@@ -1089,51 +1121,85 @@ let l4_is_restricted_kind975 = new_definition
    | L4KDPartial493 -> T
    | _ -> F`;;
 
+let l4_kfind_decl_cons_restricted_ind_shadow975 = prove
+ (`!env d owner.
+   (!d0. l4_kfind_decl493 env (l4_kdecl_name493 d) = SOME d0 ==>
+         l4_is_restricted_kind975 (l4_kdecl_kind493 d0)) /\
+   l4_is_restricted_kind975 (l4_kdecl_kind493 d) ==>
+   l4_core_inductive532 (CONS d env) owner = l4_core_inductive532 env owner`,
+  REPEAT GEN_TAC THEN REWRITE_TAC [l4_core_inductive532;l4_kfind_decl493] THEN
+  DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hsh") (LABEL_TAC "Hres")) THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC [] THEN
+  USE_THEN "Hres" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975]) THEN
+  l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
+  REWRITE_TAC [l4_env_dis975] THEN
+  l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+  USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+  ASM_REWRITE_TAC [] THEN
+  l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
+  REWRITE_TAC [l4_env_dis975]);;
+
+let l4_kfind_decl_cons_restricted_ctor_shadow975 = prove
+ (`!env d cn.
+   (!d0. l4_kfind_decl493 env (l4_kdecl_name493 d) = SOME d0 ==>
+         l4_is_restricted_kind975 (l4_kdecl_kind493 d0)) /\
+   l4_is_restricted_kind975 (l4_kdecl_kind493 d) ==>
+   l4_core_constructor532 (CONS d env) cn = l4_core_constructor532 env cn`,
+  REPEAT GEN_TAC THEN REWRITE_TAC [l4_core_constructor532;l4_kfind_decl493] THEN
+  DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hsh") (LABEL_TAC "Hres")) THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC [] THEN
+  USE_THEN "Hres" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975]) THEN
+  l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
+  REWRITE_TAC [l4_env_dis975] THEN
+  l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+  USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+  ASM_REWRITE_TAC [] THEN
+  l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
+  REWRITE_TAC [l4_env_dis975]);;
+
 let l4_kfind_decl_cons_restricted_ind975 = prove
  (`!env d owner.
    l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
    l4_is_restricted_kind975 (l4_kdecl_kind493 d) ==>
    l4_core_inductive532 (CONS d env) owner = l4_core_inductive532 env owner`,
-  REPEAT GEN_TAC THEN REWRITE_TAC [l4_core_inductive532;l4_kfind_decl493;l4_is_restricted_kind975] THEN
-  STRIP_TAC THEN COND_CASES_TAC THEN ASM_REWRITE_TAC [] THEN
-  UNDISCH_TAC `match l4_kdecl_kind493 d with L4KDUnsafe493 r -> T | L4KDPartial493 -> T | _ -> F` THEN
-  l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
-  REWRITE_TAC [l4_env_dis975]);;
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_kfind_decl_cons_restricted_ind_shadow975 THEN
+  ASM_REWRITE_TAC [l4_env_dis975]);;
 
 let l4_kfind_decl_cons_restricted_ctor975 = prove
  (`!env d cn.
    l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
    l4_is_restricted_kind975 (l4_kdecl_kind493 d) ==>
    l4_core_constructor532 (CONS d env) cn = l4_core_constructor532 env cn`,
-  REPEAT GEN_TAC THEN REWRITE_TAC [l4_core_constructor532;l4_kfind_decl493;l4_is_restricted_kind975] THEN
-  STRIP_TAC THEN COND_CASES_TAC THEN ASM_REWRITE_TAC [] THEN
-  UNDISCH_TAC `match l4_kdecl_kind493 d with L4KDUnsafe493 r -> T | L4KDPartial493 -> T | _ -> F` THEN
-  l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
-  REWRITE_TAC [l4_env_dis975]);;
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_kfind_decl_cons_restricted_ctor_shadow975 THEN
+  ASM_REWRITE_TAC [l4_env_dis975]);;
 
-let l4_venv_sound_prepend_restricted975 = prove
+let l4_venv_sound_prepend_restricted_shadow975 = prove
  (`!env venv d.
    l4_venv_sound973 env venv /\
-   l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
+   (!d0. l4_kfind_decl493 env (l4_kdecl_name493 d) = SOME d0 ==>
+         l4_is_restricted_kind975 (l4_kdecl_kind493 d0)) /\
    l4_is_restricted_kind975 (l4_kdecl_kind493 d) ==>
    l4_venv_sound973 (CONS d env) venv`,
   REPEAT GEN_TAC THEN
   DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hves")
-    (CONJUNCTS_THEN2 (LABEL_TAC "Hfresh") (LABEL_TAC "Hres"))) THEN
-  SUBGOAL_THEN `l4_env_extends975 env (CONS d env)` (LABEL_TAC "Hext") THENL
-  [MATCH_MP_TAC l4_env_extends_cons_fresh975 THEN ASM_REWRITE_TAC []; ALL_TAC] THEN
+    (CONJUNCTS_THEN2 (LABEL_TAC "Hsh") (LABEL_TAC "Hres"))) THEN
   SUBGOAL_THEN `!owner. l4_core_inductive532 (CONS d env) owner = l4_core_inductive532 env owner`
     (LABEL_TAC "Hind_eq") THENL
-  [GEN_TAC THEN MATCH_MP_TAC l4_kfind_decl_cons_restricted_ind975 THEN ASM_REWRITE_TAC []; ALL_TAC] THEN
+  [GEN_TAC THEN MATCH_MP_TAC l4_kfind_decl_cons_restricted_ind_shadow975 THEN ASM_REWRITE_TAC []; ALL_TAC] THEN
   SUBGOAL_THEN `!cn. l4_core_constructor532 (CONS d env) cn = l4_core_constructor532 env cn`
     (LABEL_TAC "Hctor_eq") THENL
-  [GEN_TAC THEN MATCH_MP_TAC l4_kfind_decl_cons_restricted_ctor975 THEN ASM_REWRITE_TAC []; ALL_TAC] THEN
+  [GEN_TAC THEN MATCH_MP_TAC l4_kfind_decl_cons_restricted_ctor_shadow975 THEN ASM_REWRITE_TAC []; ALL_TAC] THEN
   SUBGOAL_THEN `!n p i f ty. l4_core_ctor_shape533 (CONS d env) n p i f ty <=>
                              l4_core_ctor_shape533 env n p i f ty` (LABEL_TAC "Hcs_eq") THENL
   [REPEAT GEN_TAC THEN REWRITE_TAC [l4_core_ctor_shape533;l4_kfind_decl493] THEN
    COND_CASES_TAC THEN ASM_REWRITE_TAC [] THEN
    USE_THEN "Hres" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975]) THEN
    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
+   REWRITE_TAC [l4_env_dis975] THEN
+   l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+   USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+   ASM_REWRITE_TAC [] THEN
+   l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
    REWRITE_TAC [l4_env_dis975];
    ALL_TAC] THEN
   SUBGOAL_THEN `l4_core_nat_ready533 (CONS d env) <=> l4_core_nat_ready533 env` (LABEL_TAC "Hnat_eq") THENL
@@ -1142,6 +1208,11 @@ let l4_venv_sound_prepend_restricted975 = prove
    [ASM_REWRITE_TAC [] THEN
     USE_THEN "Hres" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975]) THEN
     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
+    REWRITE_TAC [l4_env_dis975] THEN
+    l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+    USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+    ASM_REWRITE_TAC [] THEN
+    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
     REWRITE_TAC [l4_env_dis975];
     l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_nat_name533` `d0:l4_kdeclaration493` THEN
     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d0` (cases "l4_kdecl_kind493")) THEN
@@ -1153,6 +1224,11 @@ let l4_venv_sound_prepend_restricted975 = prove
    [ASM_REWRITE_TAC [] THEN
     USE_THEN "Hres" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975]) THEN
     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
+    REWRITE_TAC [l4_env_dis975] THEN
+    l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+    USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+    ASM_REWRITE_TAC [] THEN
+    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
     REWRITE_TAC [l4_env_dis975];
     l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_bool_name533` `d0:l4_kdeclaration493` THEN
     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d0` (cases "l4_kdecl_kind493")) THEN
@@ -1167,6 +1243,12 @@ let l4_venv_sound_prepend_restricted975 = prove
       `if l4_core_string_of_list533 = l4_kdecl_name493 d then SOME d
        else l4_kfind_decl493 env l4_core_string_of_list533` `ds:l4_kdeclaration493` THEN
     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
+    REWRITE_TAC [l4_env_dis975] THEN
+    l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+    l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_string_of_list533` `ds':l4_kdeclaration493` THEN
+    USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+    ASM_REWRITE_TAC [] THEN
+    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
     REWRITE_TAC [l4_env_dis975];
     COND_CASES_TAC THENL
     [ASM_REWRITE_TAC [] THEN
@@ -1175,7 +1257,17 @@ let l4_venv_sound_prepend_restricted975 = prove
      l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d` (cases "l4_kdecl_kind493")) THEN
      REWRITE_TAC [l4_env_dis975] THEN
      l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 dc` (cases "l4_kdecl_kind493")) THEN
-     REWRITE_TAC [l4_env_dis975];
+     REWRITE_TAC [l4_env_dis975] THEN
+     l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d)` `d1:l4_kdeclaration493` THEN
+     USE_THEN "Hsh" (MP_TAC o REWRITE_RULE [l4_is_restricted_kind975] o SPEC `d1:l4_kdeclaration493`) THEN
+     ASM_REWRITE_TAC [] THEN
+     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 d1` (cases "l4_kdecl_kind493")) THEN
+     REWRITE_TAC [l4_env_dis975] THEN
+     REPEAT (fun (asl,w) ->
+       match find_terms (fun t -> is_var t && type_of t = `:l4_kprimitive493`) w with
+       | v::_ -> (l4_subst_cases_tac974 (SPEC v (cases "l4_kprimitive493")) THEN
+                  REWRITE_TAC [l4_env_dis975]) (asl,w)
+       | [] -> FAIL_TAC "no prim" (asl,w));
      l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_char_of_nat533` `dc:l4_kdeclaration493` THEN
      l4_opt_cases_keep975 `l4_kfind_decl493 env l4_core_string_of_list533` `ds:l4_kdeclaration493` THEN
      l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 dc` (cases "l4_kdecl_kind493")) THEN
@@ -1197,6 +1289,17 @@ let l4_venv_sound_prepend_restricted975 = prove
                        l4_kfind_decl493 env n = SOME d0` (LABEL_TAC "Hfind_nonres") THENL
   [REPEAT GEN_TAC THEN REWRITE_TAC [l4_kfind_decl493] THEN
    COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975] THEN ASM_MESON_TAC [];
+   ALL_TAC] THEN
+  SUBGOAL_THEN `!n d0. l4_kfind_decl493 env n = SOME d0 /\
+                       ~l4_is_restricted_kind975 (l4_kdecl_kind493 d0) ==>
+                       l4_kfind_decl493 (CONS d env) n = SOME d0` (LABEL_TAC "Hfind_nonres_fwd") THENL
+  [REPEAT GEN_TAC THEN REWRITE_TAC [l4_kfind_decl493] THEN
+   COND_CASES_TAC THENL
+   [ASM_REWRITE_TAC [] THEN STRIP_TAC THEN
+    SUBGOAL_THEN `l4_is_restricted_kind975 (l4_kdecl_kind493 d0)` ASSUME_TAC THENL
+    [USE_THEN "Hsh" MATCH_MP_TAC THEN ASM_REWRITE_TAC [];
+     ASM_MESON_TAC []];
+    ASM_SIMP_TAC []];
    ALL_TAC] THEN
   SUBGOAL_THEN `!ps l e e'. l4_vtr_expr_s973 (CONS d env) venv ps l e e' ==>
                             l4_vtr_expr_s973 env venv ps l e e'` (LABEL_TAC "Htr_s_back") THENL
@@ -1279,9 +1382,60 @@ let l4_venv_sound_prepend_restricted975 = prove
   SUBGOAL_THEN `!uvars g owner idx sv pv fty.
                   l4_vtr_proj973 env venv uvars g owner idx sv pv fty ==>
                   l4_vtr_proj973 (CONS d env) venv uvars g owner idx sv pv fty` (LABEL_TAC "Hproj_fwd") THENL
-  [REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_vtr_proj_extend_env975 THEN
-   MAP_EVERY EXISTS_TAC [`env:l4_kdeclaration493 list`;`venv:l4_venv961`] THEN
-   ASM_REWRITE_TAC [l4_venv_ordered_refl961];
+  [REPEAT GEN_TAC THEN REWRITE_TAC [l4_vtr_proj973] THEN STRIP_TAC THEN
+   MAP_EVERY EXISTS_TAC
+     [`info:l4_kinductive_data493`;`ctor:l4_name`;`c:l4_kconstructor_data493`;
+      `d':l4_kdeclaration493`;`us:l4_vlevel961 list`;`params:l4_vexpr961 list`;
+      `indices:l4_vexpr961 list`] THEN
+   ASM_REWRITE_TAC [] THEN
+   USE_THEN "Hfind_nonres_fwd" MATCH_MP_TAC THEN
+   ASM_REWRITE_TAC [l4_is_restricted_kind975;l4_env_dis975];
+   ALL_TAC] THEN
+  SUBGOAL_THEN `!ps l e e'. l4_vtr_expr_s973 env venv ps l e e' ==>
+                            l4_vtr_expr_s973 (CONS d env) venv ps l e e'` (LABEL_TAC "Htr_s_fwd") THENL
+  [SUBGOAL_THEN `!env0 venv0 ps l e e'.
+                  l4_vtr_expr_s973 env0 venv0 ps l e e' ==>
+                  env0 = env /\ venv0 = venv ==>
+                  l4_vtr_expr_s973 (CONS d env) venv ps l e e'`
+     (fun th -> MESON_TAC [th]) THEN
+   MATCH_MP_TAC l4_vtr_expr_s_INDUCT973 THEN REPEAT CONJ_TAC THENL
+   [REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_bvar973 THEN EXISTS_TAC `ty:l4_vexpr961` THEN ASM_REWRITE_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_fvar973 THEN EXISTS_TAC `ty:l4_vexpr961` THEN ASM_REWRITE_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_sort973 THEN ASM_REWRITE_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_const973 THEN EXISTS_TAC `ci:l4_vconstant961` THEN ASM_REWRITE_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_app973 THEN EXISTS_TAC `ty:l4_vexpr961` THEN ASM_SIMP_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_lam973 THEN EXISTS_TAC `ty:l4_vexpr961` THEN ASM_SIMP_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_pi973 THEN EXISTS_TAC `ty:l4_vexpr961` THEN ASM_SIMP_TAC [];
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_let973 THEN
+    MAP_EVERY EXISTS_TAC [`ty':l4_vexpr961`;`val':l4_vexpr961`] THEN ASM_SIMP_TAC [];
+    (* Proj *)
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_proj973 THEN
+    MAP_EVERY EXISTS_TAC [`sv:l4_vexpr961`;`fty:l4_vexpr961`] THEN CONJ_TAC THENL
+    [ASM_SIMP_TAC []; USE_THEN "Hproj_fwd" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC];
+    (* NatLit *)
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_natlit973 THEN ASM_REWRITE_TAC [];
+    (* StrLit *)
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_strlit973 THEN ASM_REWRITE_TAC [];
+    (* MData *)
+    REPEAT STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    MATCH_MP_TAC l4_vtr_expr_s_mdata973 THEN ASM_SIMP_TAC []];
+   ALL_TAC] THEN
+  SUBGOAL_THEN `!ps l e e'. l4_vtr_expr973 env venv ps l e e' ==>
+                            l4_vtr_expr973 (CONS d env) venv ps l e e'` (LABEL_TAC "Htr_fwd") THENL
+  [REWRITE_TAC [l4_vtr_expr973] THEN REPEAT STRIP_TAC THEN
+   EXISTS_TAC `e0:l4_vexpr961` THEN ASM_REWRITE_TAC [] THEN
+   USE_THEN "Htr_s_fwd" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC;
    ALL_TAC] THEN
   REWRITE_TAC [l4_venv_sound973;l4_vind_head_inj973] THEN
   REPEAT CONJ_TAC THENL
@@ -1323,9 +1477,7 @@ let l4_venv_sound_prepend_restricted975 = prove
     REWRITE_TAC [l4_env_dis975] THEN
     (DISCH_THEN (X_CHOOSE_THEN `ci:l4_vconstant961` STRIP_ASSUME_TAC) THEN
      EXISTS_TAC `ci:l4_vconstant961` THEN REPEAT CONJ_TAC THEN TRY (FIRST_ASSUM ACCEPT_TAC) THEN
-     MATCH_MP_TAC l4_vtr_expr_extend_env975 THEN
-     MAP_EVERY EXISTS_TAC [`env:l4_kdeclaration493 list`;`venv:l4_venv961`] THEN
-     ASM_REWRITE_TAC [l4_venv_ordered_refl961])];
+     USE_THEN "Htr_fwd" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC)];
    (* 6. ves_delta *)
    REPEAT GEN_TAC THEN
    DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hf") (CONJUNCTS_THEN2 (LABEL_TAC "Hk") (LABEL_TAC "Hv"))) THEN
@@ -1341,9 +1493,7 @@ let l4_venv_sound_prepend_restricted975 = prove
    DISCH_THEN (X_CHOOSE_THEN `ci:l4_vconstant961` (X_CHOOSE_THEN `val':l4_vexpr961` STRIP_ASSUME_TAC)) THEN
    MAP_EVERY EXISTS_TAC [`ci:l4_vconstant961`;`val':l4_vexpr961`] THEN
    REPEAT CONJ_TAC THEN TRY (FIRST_ASSUM ACCEPT_TAC) THEN
-   MATCH_MP_TAC l4_vtr_expr_extend_env975 THEN
-   MAP_EVERY EXISTS_TAC [`env:l4_kdeclaration493 list`;`venv:l4_venv961`] THEN
-   ASM_REWRITE_TAC [l4_venv_ordered_refl961];
+   USE_THEN "Htr_fwd" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC;
    (* 7. ves_quot_red *)
    REPEAT GEN_TAC THEN
    DISCH_THEN (CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 (LABEL_TAC "Hf")
@@ -1388,9 +1538,7 @@ let l4_venv_sound_prepend_restricted975 = prove
                                     `rule:l4_krecursor_rule493`] o MATCH_MP l4_ves_recursor_rhs973) THEN
    ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
    DISCH_THEN (X_CHOOSE_TAC `rhs_v:l4_vexpr961`) THEN EXISTS_TAC `rhs_v:l4_vexpr961` THEN
-   MATCH_MP_TAC l4_vtr_expr_extend_env975 THEN
-   MAP_EVERY EXISTS_TAC [`env:l4_kdeclaration493 list`;`venv:l4_venv961`] THEN
-   ASM_REWRITE_TAC [l4_venv_ordered_refl961];
+   USE_THEN "Htr_fwd" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC;
    (* 10. ves_recursor_k_fields *)
    REPEAT STRIP_TAC THEN
    SUBGOAL_THEN `l4_kfind_decl493 env rname = SOME d'` ASSUME_TAC THENL
@@ -1514,6 +1662,48 @@ let l4_venv_sound_prepend_restricted975 = prove
    ANTS_TAC THENL
    [USE_THEN "Hind_eq" (fun h -> REPEAT CONJ_TAC THEN REWRITE_TAC [GSYM h] THEN FIRST_ASSUM ACCEPT_TAC);
     DISCH_THEN ACCEPT_TAC]]);;
+
+let l4_venv_sound_prepend_restricted975 = prove
+ (`!env venv d.
+   l4_venv_sound973 env venv /\
+   l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
+   l4_is_restricted_kind975 (l4_kdecl_kind493 d) ==>
+   l4_venv_sound973 (CONS d env) venv`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_venv_sound_prepend_restricted_shadow975 THEN
+  ASM_REWRITE_TAC [l4_env_dis975]);;
+
+let l4_kfind_decl_append_restricted_shadow975 = prove
+ (`!rest env n d0.
+   l4_kfind_decl493 env n = NONE /\
+   ALL (\d. l4_is_restricted_kind975 (l4_kdecl_kind493 d)) rest /\
+   l4_kfind_decl493 (APPEND rest env) n = SOME d0 ==>
+   l4_is_restricted_kind975 (l4_kdecl_kind493 d0)`,
+  LIST_INDUCT_TAC THEN REPEAT GEN_TAC THEN
+  REWRITE_TAC [APPEND;ALL;l4_kfind_decl493] THEN BETA_TAC THENL
+  [STRIP_TAC THEN UNDISCH_TAC `l4_kfind_decl493 env n = SOME d0` THEN
+   ASM_REWRITE_TAC [l4_env_dis975];
+   COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975] THENL
+   [STRIP_TAC THEN FIRST_X_ASSUM (SUBST1_TAC o SYM) THEN ASM_REWRITE_TAC [];
+    STRIP_TAC THEN FIRST_X_ASSUM MATCH_MP_TAC THEN
+    MAP_EVERY EXISTS_TAC [`env:l4_kdeclaration493 list`;`n:l4_name`] THEN ASM_REWRITE_TAC []]]);;
+
+let l4_venv_sound_prepend_restricted_list_any975 = prove
+ (`!ds env venv.
+   l4_venv_sound973 env venv /\
+   ALL (\d. l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
+            l4_is_restricted_kind975 (l4_kdecl_kind493 d)) ds ==>
+   l4_venv_sound973 (APPEND ds env) venv`,
+  LIST_INDUCT_TAC THEN REPEAT GEN_TAC THEN REWRITE_TAC [APPEND;ALL] THEN BETA_TAC THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC [] THEN
+  MATCH_MP_TAC l4_venv_sound_prepend_restricted_shadow975 THEN ASM_REWRITE_TAC [] THEN
+  CONJ_TAC THENL
+  [FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC [];
+   REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_kfind_decl_append_restricted_shadow975 THEN
+   MAP_EVERY EXISTS_TAC [`t:l4_kdeclaration493 list`;`env:l4_kdeclaration493 list`;`l4_kdecl_name493 h`] THEN
+   ASM_REWRITE_TAC [] THEN
+   UNDISCH_TAC `ALL (\d. l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
+                         l4_is_restricted_kind975 (l4_kdecl_kind493 d)) t` THEN
+   REWRITE_TAC [GSYM ALL_MEM] THEN MESON_TAC []]);;
 
 let l4_kfind_decl_safety_env_none975 = prove
  (`!mode env n.
@@ -1720,20 +1910,39 @@ let l4_admit_inductive_extended_unsafe_sound975 = prove
    l4_inductive_input_unsafe633 types /\
    l4_admit_inductive_extended633 fuel env types ctors recs = L4KAccept491 next ==>
    l4_venv_wf966 venv /\
+   l4_venv_sound973 next venv /\
    (?added. next = APPEND added env /\
-            ALL (\d. match l4_kdecl_kind493 d with L4KDUnsafe493 r -> T | _ -> F) added)`,
+            ALL (\d. l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
+                     (match l4_kdecl_kind493 d with L4KDUnsafe493 r -> T | _ -> F)) added)`,
   REPEAT GEN_TAC THEN
   DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hves") (CONJUNCTS_THEN2 ASSUME_TAC MP_TAC)) THEN
   ASM_REWRITE_TAC [l4_admit_inductive_extended633;LET_DEF;LET_END_DEF;l4_kr_bind_accept967] THEN
   DISCH_THEN (X_CHOOSE_THEN `chk:l4_kdeclaration493 list` (CONJUNCTS_THEN2 ASSUME_TAC MP_TAC)) THEN
   REWRITE_TAC [l4_env_dis975] THEN DISCH_THEN (SUBST_ALL_TAC o SYM) THEN
-  CONJ_TAC THENL
+  ABBREV_TAC `added = MAP l4_mark_unsafe_inductive633
+                (FILTER (\d. match l4_kfind_decl493 env (l4_kdecl_name493 d) with
+                             | NONE -> T | SOME old -> F) chk)` THEN
+  SUBGOAL_THEN
+    `ALL (\d. l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
+              (match l4_kdecl_kind493 d with L4KDUnsafe493 r -> T | _ -> F)) added`
+    (LABEL_TAC "Hadded") THENL
+  [EXPAND_TAC "added" THEN REWRITE_TAC [GSYM ALL_MEM;MEM_MAP;MEM_FILTER] THEN BETA_TAC THEN
+   X_GEN_TAC `d:l4_kdeclaration493` THEN
+   DISCH_THEN (X_CHOOSE_THEN `d0:l4_kdeclaration493` STRIP_ASSUME_TAC) THEN
+   ASM_REWRITE_TAC [l4_mark_unsafe_inductive633;l4_kdecl_name493;l4_kdecl_kind493;l4_env_dis975] THEN
+   UNDISCH_TAC `match l4_kfind_decl493 env (l4_kdecl_name493 d0) with NONE -> T | SOME old -> F` THEN
+   l4_opt_cases_keep975 `l4_kfind_decl493 env (l4_kdecl_name493 d0)` `old0:l4_kdeclaration493`;
+   ALL_TAC] THEN
+  REPEAT CONJ_TAC THENL
   [USE_THEN "Hves" (ACCEPT_TAC o MATCH_MP l4_ves_wf973);
-   EXISTS_TAC `MAP l4_mark_unsafe_inductive633
-                 (FILTER (\d. match l4_kfind_decl493 env (l4_kdecl_name493 d) with
-                              | NONE -> T | SOME old -> F) chk)` THEN
-   REWRITE_TAC [GSYM ALL_MEM;MEM_MAP] THEN REPEAT STRIP_TAC THEN
-   ASM_REWRITE_TAC [l4_mark_unsafe_inductive633;l4_kdecl_kind493;l4_env_dis975]]);;
+   MATCH_MP_TAC l4_venv_sound_prepend_restricted_list_any975 THEN ASM_REWRITE_TAC [] THEN
+   USE_THEN "Hadded" MP_TAC THEN REWRITE_TAC [GSYM ALL_MEM;l4_is_restricted_kind975] THEN
+   REPEAT STRIP_TAC THENL
+   [ASM_MESON_TAC [];
+    FIRST_X_ASSUM (MP_TAC o SPEC `x:l4_kdeclaration493`) THEN ASM_REWRITE_TAC [] THEN
+    l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 x` (cases "l4_kdecl_kind493")) THEN
+    REWRITE_TAC [l4_env_dis975]];
+   EXISTS_TAC `added:l4_kdeclaration493 list` THEN ASM_REWRITE_TAC []]);;
 
 (* ========================================================================= *)
 (* 6. Quotient Admission Soundness (`quotient_admission608` <-> `971`)       *)
@@ -1967,6 +2176,13 @@ let l4_admit_quotient_sound975 = prove
       l4_venv_add_quot971 venv = SOME venv_q /\
       l4_venv_ordered961 venv venv_q /\
       l4_venv_wf966 venv_q /\
+      (!uvars g u1 u2.
+         l4_vctx_wf966 venv_q uvars g /\
+         l4_vis_defeq_u961 venv_q uvars g (L4VSort961 u1) (L4VSort961 u2) ==>
+         l4_vlevel_equiv961 u1 u2) /\
+      (!uvars g usort dom cod.
+         l4_vctx_wf966 venv_q uvars g ==>
+         ~l4_vis_defeq_u961 venv_q uvars g (L4VSort961 usort) (L4VForallE961 dom cod)) /\
       l4_venv_lookup_const961 venv_q l4_quot_name971 l4_quot_vconst971 /\
       l4_venv_lookup_const961 venv_q l4_quot_mk_name971 l4_quot_mk_vconst971 /\
       l4_venv_lookup_const961 venv_q l4_quot_lift_name971 l4_quot_lift_vconst971 /\
@@ -1995,7 +2211,17 @@ let l4_admit_quotient_sound975 = prove
    MP_TAC (SPECL [`venv:l4_venv961`;`venv_q:l4_venv961`] l4_add_quot_objs971) THEN
    ASM_REWRITE_TAC [] THEN
    USE_THEN "Hves" (fun th -> REWRITE_TAC [MATCH_MP l4_ves_wf973 th]) THEN
-   REPEAT STRIP_TAC THEN ASM_REWRITE_TAC []]);;
+   DISCH_THEN STRIP_ASSUME_TAC THEN DISCH_THEN STRIP_ASSUME_TAC THEN
+   REPEAT CONJ_TAC THEN TRY (FIRST_ASSUM ACCEPT_TAC) THENL
+   [REPEAT STRIP_TAC THEN
+    MATCH_MP_TAC l4_defeq_injectivity_add_quot_sort_inv976 THEN
+    MAP_EVERY EXISTS_TAC [`venv:l4_venv961`;`venv_q:l4_venv961`;`uvars:num`;`g:l4_vexpr961 list`] THEN
+    ASM_REWRITE_TAC [] THEN
+    USE_THEN "Hves" (fun th -> REWRITE_TAC [MATCH_MP l4_ves_wf973 th; MATCH_MP l4_ves_inj973 th]);
+    REPEAT GEN_TAC THEN DISCH_TAC THEN
+    MATCH_MP_TAC l4_defeq_injectivity_add_quot_sort_forallE_inv976 THEN
+    EXISTS_TAC `venv:l4_venv961` THEN ASM_REWRITE_TAC [] THEN
+    USE_THEN "Hves" (fun th -> REWRITE_TAC [MATCH_MP l4_ves_wf973 th; MATCH_MP l4_ves_inj973 th])]]);;
 
 let l4_initialize_quotient_sound975 = prove
  (`!env venv next_st.
@@ -2008,6 +2234,13 @@ let l4_initialize_quotient_sound975 = prove
       l4_venv_add_quot971 venv = SOME venv_q /\
       l4_venv_ordered961 venv venv_q /\
       l4_venv_wf966 venv_q /\
+      (!uvars g u1 u2.
+         l4_vctx_wf966 venv_q uvars g /\
+         l4_vis_defeq_u961 venv_q uvars g (L4VSort961 u1) (L4VSort961 u2) ==>
+         l4_vlevel_equiv961 u1 u2) /\
+      (!uvars g usort dom cod.
+         l4_vctx_wf966 venv_q uvars g ==>
+         ~l4_vis_defeq_u961 venv_q uvars g (L4VSort961 usort) (L4VForallE961 dom cod)) /\
       l4_venv_lookup_const961 venv_q l4_quot_name971 l4_quot_vconst971 /\
       l4_venv_lookup_const961 venv_q l4_quot_mk_name971 l4_quot_mk_vconst971 /\
       l4_venv_lookup_const961 venv_q l4_quot_lift_name971 l4_quot_lift_vconst971 /\
@@ -2040,7 +2273,17 @@ let l4_initialize_quotient_sound975 = prove
   MP_TAC (SPECL [`venv:l4_venv961`;`venv_q:l4_venv961`] l4_add_quot_objs971) THEN
   ASM_REWRITE_TAC [] THEN
   USE_THEN "Hves" (fun th -> REWRITE_TAC [MATCH_MP l4_ves_wf973 th]) THEN
-  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC []);;
+  DISCH_THEN STRIP_ASSUME_TAC THEN DISCH_THEN STRIP_ASSUME_TAC THEN
+  REPEAT CONJ_TAC THEN TRY (FIRST_ASSUM ACCEPT_TAC) THENL
+  [REPEAT STRIP_TAC THEN
+   MATCH_MP_TAC l4_defeq_injectivity_add_quot_sort_inv976 THEN
+   MAP_EVERY EXISTS_TAC [`venv:l4_venv961`;`venv_q:l4_venv961`;`uvars:num`;`g:l4_vexpr961 list`] THEN
+   ASM_REWRITE_TAC [] THEN
+   USE_THEN "Hves" (fun th -> REWRITE_TAC [MATCH_MP l4_ves_wf973 th; MATCH_MP l4_ves_inj973 th]);
+   REPEAT GEN_TAC THEN DISCH_TAC THEN
+   MATCH_MP_TAC l4_defeq_injectivity_add_quot_sort_forallE_inv976 THEN
+   EXISTS_TAC `venv:l4_venv961` THEN ASM_REWRITE_TAC [] THEN
+   USE_THEN "Hves" (fun th -> REWRITE_TAC [MATCH_MP l4_ves_wf973 th; MATCH_MP l4_ves_inj973 th])]);;
 
 (* ========================================================================= *)
 (* 7. Inductive Admission Bridge (`env_decl_theory971.ml`)                   *)
@@ -2206,54 +2449,33 @@ let l4_admit_extended_restricted_pure_step975 = prove
    USE_THEN "Halign" (MATCH_ACCEPT_TAC o REWRITE_RULE [l4_venv_names_aligned975])]);;
 
 
-let l4_pure_input_decl975 = new_definition
- `l4_pure_input_decl975 fuel input <=>
-   match input with
-   | L4InputDefinition607 hints n ps ty body L4InputSafe607 ->
-       !env. l4_classify_primitive620 fuel env n ps ty body = L4KAccept491 NONE
-   | _ -> T`;;
-
 let l4_check_declarations620_pure_sound975 = prove
- (`!inputs fuel.
-   (!v. l4_venv_wf966 v ==> l4_defeq_injectivity972 v) /\
-   ALL (l4_pure_input_decl975 fuel) inputs ==>
-   !env venv final.
-     l4_pure_const_env975 env /\
-     l4_venv_sound973 env venv /\
-     l4_venv_names_aligned975 env venv /\
-     l4_check_declarations620 inputs fuel env = L4KAccept491 final ==>
-     ?venv'.
-       l4_pure_const_env975 final /\
-       l4_venv_ordered961 venv venv' /\
-       l4_venv_wf966 venv' /\
-       l4_venv_sound973 final venv' /\
-       l4_venv_names_aligned975 final venv'`,
+ (`!inputs fuel env venv final.
+   l4_pure_const_env975 env /\
+   l4_venv_sound973 env venv /\
+   l4_venv_names_aligned975 env venv /\
+   l4_check_declarations620 inputs fuel env = L4KAccept491 final ==>
+   ?venv'.
+     l4_pure_const_env975 final /\
+     l4_venv_ordered961 venv venv' /\
+     l4_venv_wf966 venv' /\
+     l4_venv_sound973 final venv' /\
+     l4_venv_names_aligned975 final venv'`,
   LIST_INDUCT_TAC THEN REPEAT GEN_TAC THEN
-  REWRITE_TAC [ALL;l4_check_declarations620;l4_kr_bind_accept967;l4_env_dis975] THEN
-  BETA_TAC THENL
+  REWRITE_TAC [l4_check_declarations620;l4_kr_bind_accept967;l4_env_dis975] THENL
   [REPEAT STRIP_TAC THEN FIRST_X_ASSUM (SUBST_ALL_TAC o SYM) THEN
    EXISTS_TAC `venv:l4_venv961` THEN
    ASM_REWRITE_TAC [l4_venv_ordered_refl961] THEN
    FIRST_ASSUM (ACCEPT_TAC o MATCH_MP l4_ves_wf973);
-   DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hinj_all") (CONJUNCTS_THEN2 (LABEL_TAC "Hh") (LABEL_TAC "Ht"))) THEN
-   REPEAT GEN_TAC THEN
    DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hpure") (CONJUNCTS_THEN2 (LABEL_TAC "Hves")
      (CONJUNCTS_THEN2 (LABEL_TAC "Halign")
        (X_CHOOSE_THEN `mid:l4_kdeclaration493 list` (CONJUNCTS_THEN2 (LABEL_TAC "Hadm") (LABEL_TAC "Hrest")))))) THEN
    MP_TAC (SPECL [`fuel:num`;`env:l4_kdeclaration493 list`;`venv:l4_venv961`;
                   `h:l4_input_decl607`;`mid:l4_kdeclaration493 list`] l4_venv_sound_pure_admit975) THEN
-   ANTS_TAC THENL
-   [ASM_REWRITE_TAC [] THEN REPEAT STRIP_TAC THEN
-    USE_THEN "Hh" (MP_TAC o REWRITE_RULE [l4_pure_input_decl975]) THEN
-    ASM_REWRITE_TAC [l4_env_dis975] THEN DISCH_THEN MATCH_ACCEPT_TAC;
-    ALL_TAC] THEN
+   ASM_REWRITE_TAC [] THEN
    DISCH_THEN (X_CHOOSE_THEN `venv1:l4_venv961` STRIP_ASSUME_TAC) THEN
-   SUBGOAL_THEN `l4_venv_sound973 mid venv1` ASSUME_TAC THENL
-   [FIRST_ASSUM MATCH_MP_TAC THEN USE_THEN "Hinj_all" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC;
-    ALL_TAC] THEN
-   FIRST_X_ASSUM (MP_TAC o SPECL [`fuel:num`]) THEN ASM_REWRITE_TAC [] THEN
-   DISCH_THEN (MP_TAC o SPECL [`mid:l4_kdeclaration493 list`;`venv1:l4_venv961`;
-                               `final:l4_kdeclaration493 list`]) THEN
+   FIRST_X_ASSUM (MP_TAC o SPECL [`fuel:num`;`mid:l4_kdeclaration493 list`;`venv1:l4_venv961`;
+                                  `final:l4_kdeclaration493 list`]) THEN
    ASM_REWRITE_TAC [] THEN
    DISCH_THEN (X_CHOOSE_THEN `venv2:l4_venv961` STRIP_ASSUME_TAC) THEN
    EXISTS_TAC `venv2:l4_venv961` THEN ASM_REWRITE_TAC [] THEN
@@ -2262,18 +2484,16 @@ let l4_check_declarations620_pure_sound975 = prove
 
 let l4_check_declarations620_from_empty_sound975 = prove
  (`!inputs fuel final.
-   (!v. l4_venv_wf966 v ==> l4_defeq_injectivity972 v) /\
-   ALL (l4_pure_input_decl975 fuel) inputs /\
+   l4_defeq_injectivity972 l4_venv_empty961 /\
    l4_check_declarations620 inputs fuel [] = L4KAccept491 final ==>
    ?venv'. l4_venv_wf966 venv' /\ l4_venv_sound973 final venv'`,
   REPEAT STRIP_TAC THEN
-  MP_TAC (SPECL [`inputs:l4_input_decl607 list`;`fuel:num`] l4_check_declarations620_pure_sound975) THEN
-  ASM_REWRITE_TAC [] THEN
-  DISCH_THEN (MP_TAC o SPECL [`[]:l4_kdeclaration493 list`;`l4_venv_empty961`;`final:l4_kdeclaration493 list`]) THEN
+  MP_TAC (SPECL [`inputs:l4_input_decl607 list`;`fuel:num`;`[]:l4_kdeclaration493 list`;
+                 `l4_venv_empty961`;`final:l4_kdeclaration493 list`]
+    l4_check_declarations620_pure_sound975) THEN
   ANTS_TAC THENL
   [ASM_REWRITE_TAC [l4_pure_const_env_empty975;l4_venv_names_aligned_empty975] THEN
-   MATCH_MP_TAC l4_venv_sound_empty973 THEN FIRST_ASSUM MATCH_MP_TAC THEN
-   REWRITE_TAC [l4_venv_empty_wf966];
+   MATCH_MP_TAC l4_venv_sound_empty973 THEN FIRST_ASSUM ACCEPT_TAC;
    MESON_TAC []]);;
 
 let l4_admit_basic_with_config_sound975 = prove
@@ -2286,6 +2506,7 @@ let l4_admit_basic_with_config_sound975 = prove
      l4_kfind_decl493 env (l4_kdecl_name493 d) = NONE /\
      l4_venv_ordered961 venv venv' /\
      l4_venv_wf966 venv' /\
+     l4_defeq_injectivity972 venv' /\
      l4_venv_lookup_const961 venv' (l4_kdecl_name493 d) ci /\
      l4_venv_names_aligned975 next venv'`,
   REPEAT GEN_TAC THEN REWRITE_TAC [l4_admit_basic_with_config965] THEN
@@ -2301,15 +2522,39 @@ let l4_admit_basic_with_config_sound975 = prove
                  `input:l4_input_decl607`;`next:l4_kdeclaration493 list`] l4_admit620_sound975) THEN
   ASM_REWRITE_TAC [] THEN MESON_TAC []);;
 
-let l4_file_pure_batch975 = new_definition
- `l4_file_pure_batch975 fuel (rows:(num # l4_file_decl642) list) batch <=>
+(* Unified file-driver batch predicate: covers ALL ordinary declarations
+   (safe axioms/definitions/authenticated DPrimitive/theorems/opaques and
+   restricted unsafe/partial declarations), ALL mutual blocks, AND ALL
+   unsafe inductive blocks — requiring ONLY `l4_defeq_injectivity972 l4_venv_empty961`! *)
+let l4_file_unified_batch975 = new_definition
+ `l4_file_unified_batch975 (rows:(num # l4_file_decl642) list) batch <=>
    match batch with
    | L4FileSingle642 i ->
        i < LENGTH rows /\
        (match SND (EL i rows) with
-        | L4FileOrdinary642 input all -> l4_pure_input_decl975 fuel input
+        | L4FileOrdinary642 input all -> T
+        | L4FileInductive642 types ctors recs -> l4_inductive_input_unsafe633 types
+        | L4FileQuotient642 n ps ty kind -> F)
+   | L4FileMutual642 leader indices -> T`;;
+
+let l4_file_pure_batch975 = new_definition
+ `l4_file_pure_batch975 (rows:(num # l4_file_decl642) list) batch <=>
+   match batch with
+   | L4FileSingle642 i ->
+       i < LENGTH rows /\
+       (match SND (EL i rows) with
+        | L4FileOrdinary642 input all -> T
         | _ -> F)
    | L4FileMutual642 leader indices -> T`;;
+
+let l4_file_pure_batch_unified975 = prove
+ (`!rows batch.
+   l4_file_pure_batch975 rows batch ==> l4_file_unified_batch975 rows batch`,
+  REPEAT GEN_TAC THEN
+  l4_subst_cases_tac974 (SPEC `batch:l4_file_batch642` (cases "l4_file_batch642")) THEN
+  REWRITE_TAC [l4_file_pure_batch975;l4_file_unified_batch975;l4_env_dis975] THEN
+  l4_subst_cases_tac974 (SPEC `SND (EL a (rows:(num # l4_file_decl642) list))` (cases "l4_file_decl642")) THEN
+  REWRITE_TAC [l4_env_dis975]);;
 
 let l4_pure_const_env_append_restricted975 = prove
  (`!gen env.
@@ -2340,10 +2585,9 @@ let l4_venv_names_aligned_append975 = prove
     (MATCH_ACCEPT_TAC o SPEC `n:l4_name` o REWRITE_RULE [l4_venv_names_aligned975]) THEN
   FIRST_X_ASSUM MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC);;
 
-let l4_file_check_batch_pure_sound975 = prove
+let l4_file_check_batch_unified_sound975 = prove
  (`!fuel env venv rows batch next.
-   (!v. l4_venv_wf966 v ==> l4_defeq_injectivity972 v) /\
-   l4_file_pure_batch975 fuel rows batch /\
+   l4_file_unified_batch975 rows batch /\
    l4_pure_const_env975 env /\
    l4_venv_sound973 env venv /\
    l4_venv_names_aligned975 env venv /\
@@ -2355,50 +2599,69 @@ let l4_file_check_batch_pure_sound975 = prove
      l4_venv_sound973 next venv' /\
      l4_venv_names_aligned975 next venv'`,
   REPEAT GEN_TAC THEN
-  DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hinj_all") (CONJUNCTS_THEN2 (LABEL_TAC "Hpb")
+  DISCH_THEN (CONJUNCTS_THEN2 (LABEL_TAC "Hub")
     (CONJUNCTS_THEN2 (LABEL_TAC "Hpure") (CONJUNCTS_THEN2 (LABEL_TAC "Hves")
-      (CONJUNCTS_THEN2 (LABEL_TAC "Halign") (LABEL_TAC "Hstep")))))) THEN
-  REMOVE_THEN "Hstep" MP_TAC THEN REMOVE_THEN "Hpb" MP_TAC THEN
+      (CONJUNCTS_THEN2 (LABEL_TAC "Halign") (LABEL_TAC "Hstep"))))) THEN
+  REMOVE_THEN "Hstep" MP_TAC THEN REMOVE_THEN "Hub" MP_TAC THEN
   l4_subst_cases_tac974 (SPEC `batch:l4_file_batch642` (cases "l4_file_batch642")) THEN
-  REWRITE_TAC [l4_file_pure_batch975;l4_file_check_batch642;l4_env_dis975] THENL
+  REWRITE_TAC [l4_file_unified_batch975;l4_file_check_batch642;l4_env_dis975] THENL
   [(* L4FileSingle642 *)
    DISCH_THEN (CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN ASM_REWRITE_TAC [l4_file_admit_single642] THEN
    DISCH_TAC THEN COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975] THEN
-   UNDISCH_TAC `match SND (EL a (rows:(num # l4_file_decl642) list)) with L4FileOrdinary642 input all -> l4_pure_input_decl975 fuel input | _ -> F` THEN
+   UNDISCH_TAC `match SND (EL a (rows:(num # l4_file_decl642) list)) with
+                | L4FileOrdinary642 input all -> T
+                | L4FileInductive642 types ctors recs -> l4_inductive_input_unsafe633 types
+                | L4FileQuotient642 n ps ty kind -> F` THEN
    l4_keep_cases_tac975 (SPEC `SND (EL a (rows:(num # l4_file_decl642) list))` (cases "l4_file_decl642")) THEN
-   REWRITE_TAC [l4_env_dis975] THEN
-   DISCH_THEN (LABEL_TAC "Hp_in") THEN DISCH_THEN (LABEL_TAC "Hext_adm") THEN
-   SUBGOAL_THEN
-     `((match a0 with
-        | L4InputAxiom607 n ps ty T -> T
-        | L4InputDefinition607 hints n ps ty val_e L4InputUnsafe607 -> T
-        | L4InputDefinition607 hints n ps ty val_e L4InputPartial607 -> T
-        | L4InputOpaque607 n ps ty val_e T -> T
-        | _ -> F) \/
-       l4_admit_extended624 fuel env a0 = l4_admit620 fuel env a0)`
-     (DISJ_CASES_THEN ASSUME_TAC) THENL
-   [l4_subst_cases_tac974 (SPEC `a0:l4_input_decl607` (cases "l4_input_decl607")) THEN
-    REWRITE_TAC [l4_admit_extended624;l4_env_dis975] THENL
-    [BOOL_CASES_TAC `a3:bool` THEN REWRITE_TAC [l4_env_dis975];
-     l4_subst_cases_tac974 (SPEC `a5:l4_input_safety607` (cases "l4_input_safety607")) THEN
-     REWRITE_TAC [l4_env_dis975];
-     BOOL_CASES_TAC `a4:bool` THEN REWRITE_TAC [l4_env_dis975]];
-    (* Restricted step *)
-    EXISTS_TAC `venv:l4_venv961` THEN
-    MATCH_MP_TAC l4_admit_extended_restricted_pure_step975 THEN
-    MAP_EVERY EXISTS_TAC [`fuel:num`;`env:l4_kdeclaration493 list`;`a0:l4_input_decl607`] THEN
-    ASM_REWRITE_TAC [];
-    (* Safe ordinary step *)
+   REWRITE_TAC [l4_env_dis975] THENL
+   [(* L4FileOrdinary642 *)
+    DISCH_THEN (LABEL_TAC "Hext_adm") THEN
+    SUBGOAL_THEN
+      `((match a0 with
+         | L4InputAxiom607 n ps ty T -> T
+         | L4InputDefinition607 hints n ps ty val_e L4InputUnsafe607 -> T
+         | L4InputDefinition607 hints n ps ty val_e L4InputPartial607 -> T
+         | L4InputOpaque607 n ps ty val_e T -> T
+         | _ -> F) \/
+        l4_admit_extended624 fuel env a0 = l4_admit620 fuel env a0)`
+      (DISJ_CASES_THEN ASSUME_TAC) THENL
+    [l4_subst_cases_tac974 (SPEC `a0:l4_input_decl607` (cases "l4_input_decl607")) THEN
+     REWRITE_TAC [l4_admit_extended624;l4_env_dis975] THENL
+     [BOOL_CASES_TAC `a3:bool` THEN REWRITE_TAC [l4_env_dis975];
+      l4_subst_cases_tac974 (SPEC `a5:l4_input_safety607` (cases "l4_input_safety607")) THEN
+      REWRITE_TAC [l4_env_dis975];
+      BOOL_CASES_TAC `a4:bool` THEN REWRITE_TAC [l4_env_dis975]];
+     (* Restricted step *)
+     EXISTS_TAC `venv:l4_venv961` THEN
+     MATCH_MP_TAC l4_admit_extended_restricted_pure_step975 THEN
+     MAP_EVERY EXISTS_TAC [`fuel:num`;`env:l4_kdeclaration493 list`;`a0:l4_input_decl607`] THEN
+     ASM_REWRITE_TAC [];
+     (* Safe ordinary step — covers axioms, definitions, authenticated DPrimitive, theorems, opaques *)
+     MP_TAC (SPECL [`fuel:num`;`env:l4_kdeclaration493 list`;`venv:l4_venv961`;
+                    `a0:l4_input_decl607`;`next:l4_kdeclaration493 list`] l4_venv_sound_pure_admit975) THEN
+     ANTS_TAC THENL
+     [ASM_REWRITE_TAC [] THEN
+      USE_THEN "Hext_adm" (fun h1 -> FIRST_ASSUM (fun h2 -> ACCEPT_TAC (REWRITE_RULE [h2] h1)));
+      DISCH_THEN (X_CHOOSE_THEN `venv1:l4_venv961` STRIP_ASSUME_TAC) THEN
+      EXISTS_TAC `venv1:l4_venv961` THEN ASM_REWRITE_TAC []]];
+    (* L4FileInductive642 unsafe *)
+    DISCH_THEN (LABEL_TAC "Huns") THEN DISCH_THEN (LABEL_TAC "Hind_adm") THEN
     MP_TAC (SPECL [`fuel:num`;`env:l4_kdeclaration493 list`;`venv:l4_venv961`;
-                   `a0:l4_input_decl607`;`next:l4_kdeclaration493 list`] l4_venv_sound_pure_admit975) THEN
-    ANTS_TAC THENL
-    [ASM_REWRITE_TAC [] THEN CONJ_TAC THENL
-     [USE_THEN "Hext_adm" (fun h1 -> FIRST_ASSUM (fun h2 -> ACCEPT_TAC (REWRITE_RULE [h2] h1)));
-      REPEAT STRIP_TAC THEN USE_THEN "Hp_in" (MP_TAC o REWRITE_RULE [l4_pure_input_decl975]) THEN
-      ASM_REWRITE_TAC [l4_env_dis975] THEN DISCH_THEN MATCH_ACCEPT_TAC];
-     DISCH_THEN (X_CHOOSE_THEN `venv1:l4_venv961` STRIP_ASSUME_TAC) THEN
-     EXISTS_TAC `venv1:l4_venv961` THEN ASM_REWRITE_TAC [] THEN
-     FIRST_ASSUM MATCH_MP_TAC THEN USE_THEN "Hinj_all" MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC]];
+                   `a0:l4_kdeclaration493 list`;`a1:l4_kdeclaration493 list`;
+                   `a2:l4_kdeclaration493 list`;`next:l4_kdeclaration493 list`]
+      l4_admit_inductive_extended_unsafe_sound975) THEN
+    ASM_REWRITE_TAC [] THEN
+    DISCH_THEN (CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+      (X_CHOOSE_THEN `added:l4_kdeclaration493 list` (CONJUNCTS_THEN2 SUBST_ALL_TAC (LABEL_TAC "Hadded"))))) THEN
+    EXISTS_TAC `venv:l4_venv961` THEN ASM_REWRITE_TAC [l4_venv_ordered_refl961] THEN
+    CONJ_TAC THENL
+    [MATCH_MP_TAC l4_pure_const_env_append_restricted975 THEN ASM_REWRITE_TAC [] THEN
+     USE_THEN "Hadded" MP_TAC THEN REWRITE_TAC [GSYM ALL_MEM;l4_is_restricted_kind975] THEN
+     REPEAT STRIP_TAC THEN
+     FIRST_X_ASSUM (MP_TAC o SPEC `x:l4_kdeclaration493`) THEN ASM_REWRITE_TAC [] THEN
+     l4_subst_cases_tac974 (SPEC `l4_kdecl_kind493 x` (cases "l4_kdecl_kind493")) THEN
+     REWRITE_TAC [l4_env_dis975];
+     MATCH_MP_TAC l4_venv_names_aligned_append975 THEN ASM_REWRITE_TAC []]];
    (* L4FileMutual642 *)
    COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975;LET_DEF;LET_END_DEF] THEN
    COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975;l4_kr_bind_accept967] THEN
@@ -2413,10 +2676,9 @@ let l4_file_check_batch_pure_sound975 = prove
    [MATCH_MP_TAC l4_pure_const_env_append_restricted975 THEN ASM_REWRITE_TAC [];
     MATCH_MP_TAC l4_venv_names_aligned_append975 THEN ASM_REWRITE_TAC []]]);;
 
-let l4_file_check_batches_pure_sound975 = prove
+let l4_file_check_batches_unified_sound975 = prove
  (`!batches fuel rows.
-   (!v. l4_venv_wf966 v ==> l4_defeq_injectivity972 v) /\
-   ALL (l4_file_pure_batch975 fuel rows) batches ==>
+   ALL (l4_file_unified_batch975 rows) batches ==>
    !env venv final.
      l4_pure_const_env975 env /\
      l4_venv_sound973 env venv /\
@@ -2439,7 +2701,7 @@ let l4_file_check_batches_pure_sound975 = prove
      (X_CHOOSE_THEN `mid:l4_kdeclaration493 list` (CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC))))) THEN
    MP_TAC (SPECL [`fuel:num`;`env:l4_kdeclaration493 list`;`venv:l4_venv961`;
                   `rows:(num # l4_file_decl642) list`;`h:l4_file_batch642`;
-                  `mid:l4_kdeclaration493 list`] l4_file_check_batch_pure_sound975) THEN
+                  `mid:l4_kdeclaration493 list`] l4_file_check_batch_unified_sound975) THEN
    ASM_REWRITE_TAC [] THEN DISCH_THEN (X_CHOOSE_THEN `venv1:l4_venv961` STRIP_ASSUME_TAC) THEN
    FIRST_X_ASSUM (MP_TAC o SPECL [`fuel:num`;`rows:(num # l4_file_decl642) list`]) THEN
    ASM_REWRITE_TAC [] THEN
@@ -2449,10 +2711,10 @@ let l4_file_check_batches_pure_sound975 = prove
    EXISTS_TAC `venv2:l4_venv961` THEN ASM_REWRITE_TAC [] THEN
    MATCH_MP_TAC l4_venv_ordered_trans961 THEN EXISTS_TAC `venv1:l4_venv961` THEN ASM_REWRITE_TAC []]);;
 
-let l4_check_file_pure_sound975 = prove
+let l4_check_file_unified_sound975 = prove
  (`!fuel input batches final.
-   (!v. l4_venv_wf966 v ==> l4_defeq_injectivity972 v) /\
-   ALL (l4_file_pure_batch975 fuel (l4_file_rows642 input)) batches /\
+   l4_defeq_injectivity972 l4_venv_empty961 /\
+   ALL (l4_file_unified_batch975 (l4_file_rows642 input)) batches /\
    l4_check_file642 fuel input batches = L4KAccept491 final ==>
    ?venv'. l4_venv_wf966 venv' /\ l4_venv_sound973 final venv'`,
   REPEAT GEN_TAC THEN
@@ -2463,11 +2725,59 @@ let l4_check_file_pure_sound975 = prove
   COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975] THEN
   COND_CASES_TAC THEN REWRITE_TAC [l4_env_dis975] THEN DISCH_TAC THEN
   MP_TAC (SPECL [`batches:l4_file_batch642 list`;`fuel:num`;
-                 `a6:(num # l4_file_decl642) list`] l4_file_check_batches_pure_sound975) THEN
+                 `a6:(num # l4_file_decl642) list`] l4_file_check_batches_unified_sound975) THEN
   ASM_REWRITE_TAC [] THEN
   DISCH_THEN (MP_TAC o SPECL [`[]:l4_kdeclaration493 list`;`l4_venv_empty961`;`final:l4_kdeclaration493 list`]) THEN
   ANTS_TAC THENL
   [ASM_REWRITE_TAC [l4_pure_const_env_empty975;l4_venv_names_aligned_empty975] THEN
-   MATCH_MP_TAC l4_venv_sound_empty973 THEN FIRST_ASSUM MATCH_MP_TAC THEN
-   REWRITE_TAC [l4_venv_empty_wf966];
+   MATCH_MP_TAC l4_venv_sound_empty973 THEN FIRST_ASSUM ACCEPT_TAC;
    MESON_TAC []]);;
+
+let l4_file_check_batch_pure_sound975 = prove
+ (`!fuel env venv rows batch next.
+   l4_file_pure_batch975 rows batch /\
+   l4_pure_const_env975 env /\
+   l4_venv_sound973 env venv /\
+   l4_venv_names_aligned975 env venv /\
+   l4_file_check_batch642 fuel env rows batch = L4KAccept491 next ==>
+   ?venv'.
+     l4_pure_const_env975 next /\
+     l4_venv_ordered961 venv venv' /\
+     l4_venv_wf966 venv' /\
+     l4_venv_sound973 next venv' /\
+     l4_venv_names_aligned975 next venv'`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_file_check_batch_unified_sound975 THEN
+  MAP_EVERY EXISTS_TAC [`fuel:num`;`env:l4_kdeclaration493 list`;
+                        `rows:(num # l4_file_decl642) list`;`batch:l4_file_batch642`] THEN
+  ASM_REWRITE_TAC [] THEN MATCH_MP_TAC l4_file_pure_batch_unified975 THEN FIRST_ASSUM ACCEPT_TAC);;
+
+let l4_file_check_batches_pure_sound975 = prove
+ (`!batches fuel rows.
+   ALL (l4_file_pure_batch975 rows) batches ==>
+   !env venv final.
+     l4_pure_const_env975 env /\
+     l4_venv_sound973 env venv /\
+     l4_venv_names_aligned975 env venv /\
+     l4_file_check_batches642 batches fuel env rows = L4KAccept491 final ==>
+     ?venv'.
+       l4_pure_const_env975 final /\
+       l4_venv_ordered961 venv venv' /\
+       l4_venv_wf966 venv' /\
+       l4_venv_sound973 final venv' /\
+       l4_venv_names_aligned975 final venv'`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MATCH_MP_TAC l4_file_check_batches_unified_sound975 THEN
+  UNDISCH_TAC `ALL (l4_file_pure_batch975 rows) batches` THEN
+  REWRITE_TAC [GSYM ALL_MEM] THEN MESON_TAC [l4_file_pure_batch_unified975]);;
+
+let l4_check_file_pure_sound975 = prove
+ (`!fuel input batches final.
+   l4_defeq_injectivity972 l4_venv_empty961 /\
+   ALL (l4_file_pure_batch975 (l4_file_rows642 input)) batches /\
+   l4_check_file642 fuel input batches = L4KAccept491 final ==>
+   ?venv'. l4_venv_wf966 venv' /\ l4_venv_sound973 final venv'`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC l4_check_file_unified_sound975 THEN
+  MAP_EVERY EXISTS_TAC [`fuel:num`;`input:l4_file_input642`;`batches:l4_file_batch642 list`] THEN
+  ASM_REWRITE_TAC [] THEN
+  UNDISCH_TAC `ALL (l4_file_pure_batch975 (l4_file_rows642 input)) batches` THEN
+  REWRITE_TAC [GSYM ALL_MEM] THEN MESON_TAC [l4_file_pure_batch_unified975]);;

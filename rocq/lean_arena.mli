@@ -302,6 +302,8 @@ module N :
 
   val double : n -> n
 
+  val succ_pos : n -> positive
+
   val sub : n -> n -> n
 
   val compare : n -> n -> comparison
@@ -4319,28 +4321,39 @@ val check_with_config :
 val admit_with_config :
   fuel_config -> environment -> input_decl -> environment result
 
-val chash_mix : positive -> positive -> positive
+val pmap2_find :
+  positive -> positive -> 'a1 PositiveMap.t PositiveMap.t -> 'a1 option
+
+val pmap2_add :
+  positive -> positive -> 'a1 -> 'a1 PositiveMap.t PositiveMap.t -> 'a1
+  PositiveMap.t PositiveMap.t
+
+val pmap3_find :
+  positive -> positive -> positive -> 'a1 PositiveMap.t PositiveMap.t
+  PositiveMap.t -> 'a1 option
+
+val pmap3_add :
+  positive -> positive -> positive -> 'a1 -> 'a1 PositiveMap.t PositiveMap.t
+  PositiveMap.t -> 'a1 PositiveMap.t PositiveMap.t PositiveMap.t
 
 val pos_of_nat_fast : nat -> positive
 
 val pos_of_N_fast : n -> positive
 
+val pack_ascii4 : ascii -> positive -> positive
+
 val hash_name : name -> positive
 
 val hash_level : level -> positive
 
-val hash_levels : level list -> positive
-
 val hash_string : string -> positive
 
-type cmeta = { cm_lbr : nat; cm_hfv : bool; cm_supp : bool;
-               cm_dag : positive option }
+val c_level_has_param : level -> bool
 
-val cmeta_closed_supp : cmeta
+val c_levels_have_param : level list -> bool
 
-val cmeta_closed_unsupp : cmeta
-
-val cmeta_fvar : cmeta
+type cmeta = { cm_lbr : nat; cm_hfv : bool; cm_supp : bool; cm_hlp : 
+               bool; cm_dag : positive option }
 
 type cexpr =
 | CBVar of cmeta * nat
@@ -4364,15 +4377,15 @@ val ce_hfv : cexpr -> bool
 
 val ce_supp : cexpr -> bool
 
+val ce_hlp : cexpr -> bool
+
 val ce_dag : cexpr -> positive option
 
-val c_hash_expr_bounded : nat -> cexpr -> positive
-
-val ce_hash : cexpr -> positive
+val c_is_closed_no_fvar : cexpr -> bool
 
 val c_tag_dag : positive -> cexpr -> cexpr
 
-val mk_cmeta : nat -> bool -> bool -> cmeta
+val mk_cmeta : nat -> bool -> bool -> bool -> cmeta
 
 val mk_cbvar : nat -> cexpr
 
@@ -4402,33 +4415,55 @@ val mk_cnat : n -> cexpr
 
 val c_of_expr : bool -> bool -> expr -> cexpr
 
-val c_lift_go : nat -> nat -> cexpr -> cexpr
-
-val c_lift : nat -> nat -> cexpr -> cexpr
-
-val c_subst : nat -> cexpr -> cexpr -> cexpr
-
-val c_instantiate : cexpr -> cexpr -> cexpr
-
-val c_subst_many_go : nat -> nat -> cexpr list -> cexpr -> cexpr
-
-val c_subst_many : nat -> cexpr list -> cexpr -> cexpr
-
-val c_instantiate_many : cexpr -> cexpr list -> cexpr
-
-val c_subst_levels_go : name list -> level list -> cexpr -> cexpr
-
-val c_subst_levels : name list -> level list -> cexpr -> cexpr
-
 val c_spine : cexpr -> cexpr list -> (cexpr, cexpr list) prod
 
 val c_apps : cexpr -> cexpr list -> cexpr
 
-val c_beta_collect : cexpr -> cexpr list -> cexpr list -> cexpr
-
-val c_beta : cexpr -> cexpr list -> cexpr
-
 val c_dag_same : cexpr -> cexpr -> bool
+
+type c_dmemo2 = cexpr PositiveMap.t PositiveMap.t
+
+type c_lmemo = cexpr PositiveMap.t
+
+val cm_lift_go :
+  nat -> nat -> positive -> cexpr -> c_dmemo2 -> positive -> ((cexpr,
+  c_dmemo2) prod, positive) prod
+
+val cm_lift_id : nat -> nat -> cexpr -> positive -> (cexpr, positive) prod
+
+val cm_subst_go :
+  nat -> positive -> cexpr -> cexpr -> c_dmemo2 -> c_lmemo -> positive ->
+  (((cexpr, c_dmemo2) prod, c_lmemo) prod, positive) prod
+
+val cm_subst_id : nat -> cexpr -> cexpr -> positive -> (cexpr, positive) prod
+
+val cm_instantiate_id : cexpr -> cexpr -> positive -> (cexpr, positive) prod
+
+val cm_subst_many_go :
+  nat -> positive -> nat -> cexpr list -> cexpr -> c_dmemo2 -> c_dmemo2 ->
+  positive -> (((cexpr, c_dmemo2) prod, c_dmemo2) prod, positive) prod
+
+val cm_subst_many_id :
+  nat -> cexpr list -> cexpr -> positive -> (cexpr, positive) prod
+
+val cm_instantiate_many_id :
+  cexpr -> cexpr list -> positive -> (cexpr, positive) prod
+
+val cm_subst_levels_go :
+  name list -> level list -> cexpr -> cexpr PositiveMap.t -> positive ->
+  ((cexpr, cexpr PositiveMap.t) prod, positive) prod
+
+val c_levels_are_params : name list -> level list -> bool
+
+val cm_subst_levels_id :
+  name list -> level list -> cexpr -> positive -> (cexpr, positive) prod
+
+val cm_apps_id : cexpr -> cexpr list -> positive -> (cexpr, positive) prod
+
+val cm_beta_collect_id :
+  cexpr -> cexpr list -> cexpr list -> positive -> (cexpr, positive) prod
+
+val cm_beta_id : cexpr -> cexpr list -> positive -> (cexpr, positive) prod
 
 val c_alpha : nat -> cexpr -> cexpr -> (bool, nat) prod
 
@@ -4436,11 +4471,17 @@ val c_alpha_eq : cexpr -> cexpr -> bool
 
 val c_expr_eqb : cexpr -> cexpr -> bool
 
+val c_level_is_zero : level -> bool option
+
+val c_is_prop_level : nat -> level -> bool result
+
 val c_nat_value : cexpr -> n option
 
 val c_nat_constructor : n -> cexpr
 
 val c_is_true : cexpr -> bool
+
+val c_is_false : cexpr -> bool
 
 val c_is_eager_reduce_argument : cexpr -> bool
 
@@ -4462,13 +4503,6 @@ type c_arena_table = cexpr PositiveMap.t
 
 val c_arena_ref : c_arena_table -> positive -> cexpr result
 
-val c_arena_compile_node :
-  bool -> bool -> c_arena_table -> positive -> dag_node -> cexpr result
-
-val c_arena_build :
-  bool -> bool -> c_arena_table -> (positive, dag_node) prod list ->
-  c_arena_table result
-
 type c_binding = { cb_type : cexpr; cb_value : cexpr option }
 
 type c_context = { cc_id : positive; cc_bound : c_binding list;
@@ -4481,9 +4515,9 @@ val c_find_free : name -> (name, c_binding) prod list -> c_binding option
 val c_is_non_let_local : c_context -> cexpr -> bool
 
 type c_equiv_manager = { cem_next : positive;
-                         cem_nodes : ((positive, cexpr) prod, positive) prod
-                                     list CacheMap.t;
-                         cem_parent : positive PositiveMap.t }
+                         cem_nodes : positive PositiveMap.t PositiveMap.t;
+                         cem_parent : positive PositiveMap.t;
+                         cem_rank : positive PositiveMap.t }
 
 val cem_empty : c_equiv_manager
 
@@ -4491,101 +4525,156 @@ val cem_find_root_fuel : nat -> positive PositiveMap.t -> positive -> positive
 
 val cem_find_root : c_equiv_manager -> positive -> positive
 
-val cem_bucket_lookup :
-  positive -> cexpr -> ((positive, cexpr) prod, positive) prod list ->
-  positive option
-
 val cem_is_equiv_ro :
-  c_equiv_manager -> positive -> positive -> positive -> cexpr -> cexpr ->
-  bool
+  c_equiv_manager -> positive -> positive -> positive -> bool
 
 val cem_intern :
-  c_equiv_manager -> positive -> positive -> cexpr -> (positive,
-  c_equiv_manager) prod
+  c_equiv_manager -> positive -> positive -> (positive, c_equiv_manager) prod
+
+val cem_rank_of : positive PositiveMap.t -> positive -> positive
+
+val cem_compress :
+  positive -> positive -> positive PositiveMap.t -> positive PositiveMap.t
 
 val cem_add_equiv :
-  c_equiv_manager -> positive -> positive -> positive -> cexpr -> cexpr ->
-  c_equiv_manager
+  c_equiv_manager -> positive -> positive -> positive -> c_equiv_manager
 
 type compiled_decl = { cd_decl : declaration; cd_type : cexpr;
-                       cd_value : cexpr option;
-                       cd_rules : ((name, nat) prod, cexpr) prod list }
+                       cd_rules : ((name, nat) prod, cexpr) prod list;
+                       cd_major_induct : name option;
+                       cd_elim_arg : (nat, nat) prod option;
+                       cd_is_non_prop_type : bool }
 
-type checker_state = { cs_whnf_cache : ((positive, cexpr) prod, cexpr) prod
-                                       list CacheMap.t;
-                       cs_infer_cache : (((bool, positive) prod, cexpr) prod,
-                                        cexpr) prod list CacheMap.t;
-                       cs_defeq_cache : (((positive, cexpr) prod, cexpr)
-                                        prod, bool) prod list CacheMap.t;
-                       cs_fail_cache : ((positive, cexpr) prod, cexpr) prod
-                                       list CacheMap.t;
+type hc_store = { hc_app_tbl : (positive, cexpr) prod PositiveMap.t
+                               PositiveMap.t;
+                  hc_lam_tbl : positive PositiveMap.t PositiveMap.t;
+                  hc_pi_tbl : positive PositiveMap.t PositiveMap.t;
+                  hc_let_tbl : positive PositiveMap.t PositiveMap.t
+                               PositiveMap.t;
+                  hc_bvar_tbl : (positive, cexpr) prod PositiveMap.t;
+                  hc_other_tbl : (cexpr, positive) prod list CacheMap.t;
+                  hc_next_id : positive }
+
+val empty_hc_store : hc_store
+
+val c_other_hash : cexpr -> positive
+
+val c_shallow_eqb : cexpr -> cexpr -> bool
+
+val hc_find_other : cexpr -> (cexpr, positive) prod list -> positive option
+
+val hc_intern_bvar :
+  nat -> hc_store -> ((cexpr, positive) prod, hc_store) prod
+
+val hc_intern_other :
+  cexpr -> hc_store -> ((cexpr, positive) prod, hc_store) prod
+
+val hc_mk_app_ids :
+  cexpr -> cexpr -> positive -> positive -> hc_store -> ((cexpr, positive)
+  prod, hc_store) prod
+
+val hc_mk_lam_ids :
+  name -> binder_info -> cexpr -> cexpr -> positive -> positive -> hc_store
+  -> ((cexpr, positive) prod, hc_store) prod
+
+val hc_mk_pi_ids :
+  name -> binder_info -> cexpr -> cexpr -> positive -> positive -> hc_store
+  -> ((cexpr, positive) prod, hc_store) prod
+
+val hc_mk_let_ids :
+  name -> cexpr -> cexpr -> cexpr -> bool -> positive -> positive -> positive
+  -> hc_store -> ((cexpr, positive) prod, hc_store) prod
+
+val hc_intern : cexpr -> hc_store -> ((cexpr, positive) prod, hc_store) prod
+
+val hc_intern_ce : cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_app : cexpr -> cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_lam :
+  name -> binder_info -> cexpr -> cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_pi :
+  name -> binder_info -> cexpr -> cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_let :
+  name -> cexpr -> cexpr -> cexpr -> bool -> hc_store -> (cexpr, hc_store)
+  prod
+
+val hc_proj : name -> nat -> cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_mdata : cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_leaf : cexpr -> hc_store -> (cexpr, hc_store) prod
+
+val hc_of_expr : bool -> bool -> expr -> hc_store -> (cexpr, hc_store) prod
+
+val c_arena_compile_node_hc :
+  bool -> bool -> c_arena_table -> dag_node -> hc_store -> (cexpr, hc_store)
+  prod result
+
+val c_arena_build_hc :
+  bool -> bool -> c_arena_table -> (positive, dag_node) prod list -> hc_store
+  -> (c_arena_table, hc_store) prod result
+
+type checker_state = { cs_whnf_cache : cexpr PositiveMap.t PositiveMap.t;
+                       cs_infer_chk_cache : cexpr PositiveMap.t PositiveMap.t;
+                       cs_infer_nochk_cache : cexpr PositiveMap.t
+                                              PositiveMap.t;
+                       cs_defeq_cache : bool PositiveMap.t PositiveMap.t
+                                        PositiveMap.t;
+                       cs_fail_cache : unit0 PositiveMap.t PositiveMap.t
+                                       PositiveMap.t;
                        cs_equiv : c_equiv_manager;
                        cs_decl_cache : (name, compiled_decl) prod list
                                        CacheMap.t;
-                       cs_ctx_trie : ((cexpr, cexpr option) prod, positive)
-                                     prod list PositiveMap.t;
-                       cs_next_ctx : positive }
+                       cs_val_cache : (name, cexpr) prod list CacheMap.t;
+                       cs_lsubst_cache : ((name list, level list) prod,
+                                         cexpr) prod list PositiveMap.t;
+                       cs_ctx_trie : ((positive, positive option) prod,
+                                     positive) prod list PositiveMap.t;
+                       cs_next_ctx : positive; cs_hc : hc_store }
 
-val empty_checker_state : checker_state
+val initial_checker_state : hc_store -> checker_state
 
-val cache_bucket_cap : nat
-
-val c_push_capped : 'a1 -> 'a1 list -> 'a1 list
-
-val c_should_cache_whnf : c_context -> cexpr -> bool
+val st_set_hc : hc_store -> checker_state -> checker_state
 
 val c_should_cache_infer : cexpr -> bool
 
 val c_is_trivial_defeq_expr : cexpr -> bool
 
-val c_whnf_bucket_find :
-  positive -> cexpr -> ((positive, cexpr) prod, cexpr) prod list -> cexpr
-  option
+val c_whnf_find : positive -> positive -> checker_state -> cexpr option
 
-val c_whnf_find_h :
-  positive -> positive -> cexpr -> checker_state -> cexpr option
+val c_whnf_put :
+  positive -> positive -> cexpr -> checker_state -> checker_state
 
-val c_whnf_put_h :
-  positive -> positive -> cexpr -> cexpr -> checker_state -> checker_state
+val c_infer_find :
+  bool -> positive -> positive -> checker_state -> cexpr option
 
-val c_infer_bucket_find :
-  bool -> positive -> cexpr -> (((bool, positive) prod, cexpr) prod, cexpr)
-  prod list -> cexpr option
+val c_infer_put :
+  bool -> positive -> positive -> cexpr -> checker_state -> checker_state
 
-val c_infer_find_h :
-  positive -> bool -> positive -> cexpr -> checker_state -> cexpr option
+val c_defeq_order : positive -> positive -> (positive, positive) prod
 
-val c_infer_put_h :
-  positive -> bool -> positive -> cexpr -> cexpr -> checker_state ->
-  checker_state
+val c_defeq_find :
+  positive -> positive -> positive -> checker_state -> bool option
 
-val c_defeq_bucket_find :
-  positive -> cexpr -> cexpr -> (((positive, cexpr) prod, cexpr) prod, bool)
-  prod list -> bool option
+val c_defeq_put :
+  positive -> positive -> positive -> bool -> checker_state -> checker_state
 
-val c_fail_bucket_mem :
-  positive -> cexpr -> cexpr -> ((positive, cexpr) prod, cexpr) prod list ->
-  bool
+val c_fail_mem : positive -> positive -> positive -> checker_state -> bool
 
-val c_defeq_hashes :
-  positive -> cexpr -> cexpr -> ((positive, positive) prod, positive) prod
-
-val c_defeq_find_h :
-  positive -> positive -> positive -> positive -> cexpr -> cexpr ->
-  checker_state -> bool option
-
-val c_defeq_put_h :
-  positive -> positive -> positive -> positive -> cexpr -> cexpr -> bool ->
-  checker_state -> checker_state
-
-val c_fail_mem_h :
-  positive -> positive -> cexpr -> cexpr -> checker_state -> bool
-
-val c_fail_put_h :
-  positive -> positive -> cexpr -> cexpr -> checker_state -> checker_state
+val c_fail_put :
+  positive -> positive -> positive -> checker_state -> checker_state
 
 val c_decl_bucket_find :
   name -> (name, compiled_decl) prod list -> compiled_decl option
+
+val c_val_bucket_find : name -> (name, cexpr) prod list -> cexpr option
+
+val c_lsubst_bucket_find :
+  name list -> level list -> ((name list, level list) prod, cexpr) prod list
+  -> cexpr option
 
 val c_find_compiled_rule :
   name -> ((name, nat) prod, cexpr) prod list -> (nat, cexpr) prod option
@@ -4596,13 +4685,21 @@ val c_ret : 'a1 -> 'a1 c_act
 
 val c_pure : 'a1 result -> 'a1 c_act
 
+val c_hc_op : (hc_store -> ('a1, hc_store) prod) -> 'a1 c_act
+
+val hc_set_next_id : positive -> hc_store -> hc_store
+
+val c_id_op : (positive -> ('a1, positive) prod) -> 'a1 c_act
+
+val c_subst_levels_cached : name list -> level list -> cexpr -> cexpr c_act
+
 val c_bind : 'a1 c_act -> ('a1 -> 'a2 c_act) -> 'a2 c_act
 
-val c_opt_alpha : nat -> cexpr option -> cexpr option -> bool
+val c_opt_id_eqb : positive option -> positive option -> bool
 
 val c_ctx_trie_find :
-  cexpr -> cexpr option -> ((cexpr, cexpr option) prod, positive) prod list
-  -> positive option
+  positive -> positive option -> ((positive, positive option) prod, positive)
+  prod list -> positive option
 
 val c_push_binding : c_context -> cexpr -> cexpr option -> c_context c_act
 
@@ -4622,22 +4719,56 @@ val cm_app_type_defeq :
 
 val cm_sort_of : c_methods -> c_context -> cexpr -> level c_act
 
-val c_compile_decl : bool -> bool -> declaration -> compiled_decl
+val c_strip_lams : nat -> expr -> (nat, expr) prod
+
+val c_strip_proj : expr -> expr
+
+val c_arg_bvar : declaration_lookup -> nat -> expr -> nat option
+
+val c_direct_elim_arg :
+  declaration_lookup -> environment -> expr -> (nat, nat) prod option
+
+val c_elim_arg_go :
+  declaration_lookup -> environment -> nat -> expr -> (nat, nat) prod option
+
+val c_elim_arg_of :
+  declaration_lookup -> environment -> expr -> (nat, nat) prod option
+
+val c_type_is_non_prop_sort : expr -> bool
+
+val hc_compile_rules :
+  bool -> bool -> recursor_rule list -> hc_store -> (((name, nat) prod,
+  cexpr) prod list, hc_store) prod
+
+val c_compile_decl_hc :
+  declaration_lookup -> environment -> bool -> bool -> declaration ->
+  hc_store -> (compiled_decl, hc_store) prod
 
 val c_get_compiled :
-  declaration_lookup -> bool -> bool -> name -> compiled_decl option c_act
+  declaration_lookup -> environment -> bool -> bool -> name -> compiled_decl
+  option c_act
+
+val c_get_compiled_val : bool -> bool -> declaration -> cexpr option c_act
+
+val c_should_cache_whnf : declaration_lookup -> c_context -> cexpr -> bool
 
 val c_get_constant :
-  declaration_lookup -> bool -> bool -> name list -> name -> level list ->
-  compiled_decl c_act
+  declaration_lookup -> environment -> bool -> bool -> name list -> name ->
+  level list -> compiled_decl c_act
+
+val c_unfold_compiled :
+  bool -> bool -> compiled_decl -> level list -> cexpr list -> cexpr option
+  c_act
 
 val c_unfold :
-  declaration_lookup -> bool -> bool -> name list -> cexpr -> cexpr option
-  c_act
+  declaration_lookup -> environment -> bool -> bool -> name list -> cexpr ->
+  cexpr option c_act
 
 val c_delta_info : declaration_lookup -> cexpr -> declaration option
 
 val c_delta_sides : declaration_lookup -> cexpr -> cexpr -> (bool, bool) prod
+
+val c_occurs_bounded : nat -> nat -> expr -> bool
 
 val c_erasing_delta : declaration_lookup -> cexpr -> bool
 
@@ -4698,8 +4829,6 @@ val c_reduce_quotient :
 val c_infer_step :
   declaration_lookup -> environment -> bool -> bool -> c_methods -> nat ->
   name list -> bool -> c_context -> cexpr -> cexpr c_act
-
-val c_is_closed_no_fvar : cexpr -> bool
 
 val c_nat_probe_allowed : reduction_mode -> cexpr -> cexpr -> bool
 
@@ -4797,7 +4926,8 @@ val c_quick :
   c_methods -> nat -> c_context -> cexpr -> cexpr -> bool option c_act
 
 val c_proof_irrel :
-  c_methods -> nat -> c_context -> cexpr -> cexpr -> bool option c_act
+  declaration_lookup -> environment -> bool -> bool -> c_methods -> nat ->
+  c_context -> cexpr -> cexpr -> bool option c_act
 
 val c_offset :
   bool -> c_methods -> c_context -> cexpr -> cexpr -> bool option c_act
@@ -4815,9 +4945,18 @@ type c_conversion_progress =
 
 val c_nat_congr_worth_trying : declaration_lookup -> cexpr -> cexpr -> bool
 
+val c_scrutinee_ready :
+  declaration_lookup -> environment -> bool -> bool -> reducibility_hints
+  option -> cexpr -> bool c_act
+
+val c_is_ready_branch_elim :
+  declaration_lookup -> environment -> bool -> bool -> reducibility_hints
+  option -> cexpr -> bool c_act
+
 val c_lazy_delta :
-  declaration_lookup -> bool -> bool -> bool -> nat -> c_methods -> nat ->
-  name list -> c_context -> cexpr -> cexpr -> c_conversion_progress c_act
+  declaration_lookup -> environment -> bool -> bool -> bool -> nat ->
+  c_methods -> nat -> name list -> c_context -> cexpr -> cexpr ->
+  c_conversion_progress c_act
 
 val c_lazy_delta_proj :
   declaration_lookup -> environment -> bool -> bool -> nat -> c_methods ->
@@ -4828,7 +4967,7 @@ val c_finish_conversion :
   c_methods -> nat -> name list -> c_context -> cexpr -> cexpr -> bool c_act
 
 val c_true_shortcut :
-  bool -> c_methods -> c_context -> cexpr -> cexpr -> bool c_act
+  bool -> c_methods -> c_context -> cexpr -> cexpr -> bool option c_act
 
 val c_defeq_step :
   declaration_lookup -> fuel_config -> environment -> bool -> bool -> bool ->

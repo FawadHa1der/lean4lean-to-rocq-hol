@@ -1,7 +1,9 @@
-(* Fresh-session driver for the three end-to-end executable soundness modules
-   of kernel_v3_complete (verify_expr973.ml, verify_typechecker974.ml,
-   verify_environment975.ml), porting Lean4Lean/Verify/ and
-   rocq/Verify{Expr,TypeChecker,Environment}.v to HOL Light.
+(* Fresh-session driver for the four end-to-end executable soundness &
+   injectivity-preservation modules of kernel_v3_complete
+   (verify_expr973.ml, verify_typechecker974.ml,
+    injectivity_preservation976.ml, verify_environment975.ml), porting
+   Lean4Lean/Verify/ and rocq/{VerifyExpr,VerifyTypeChecker,
+   InjectivityPreservation,VerifyEnvironment}.v to HOL Light.
    Run through verify_all_v3.sh, from this directory, by feeding this file to
    hol.sh on stdin. Each module is loaded with use_file_raise_failure := true
    so any failure is reported as V3_MODULE_FAIL and never silently absorbed.
@@ -24,6 +26,8 @@ let v3_try f =
 v3_try "hol/verify_expr973.ml";;
 set_jrh_lexer;;
 v3_try "hol/verify_typechecker974.ml";;
+set_jrh_lexer;;
+v3_try "hol/injectivity_preservation976.ml";;
 set_jrh_lexer;;
 v3_try "hol/verify_environment975.ml";;
 set_jrh_lexer;;

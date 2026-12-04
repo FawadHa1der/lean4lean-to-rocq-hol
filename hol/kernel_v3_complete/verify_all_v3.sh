@@ -1,12 +1,14 @@
 #!/bin/sh
-# Load and verify all 141 hol/*.ml modules of kernel_v3_complete across three
+# Load and verify all 142 hol/*.ml modules of kernel_v3_complete across three
 # fresh sequential HOL Light sessions:
 #   1. verify_all_v3.ml       — 130 core/metatheory/property/regression modules
 #   2. verify_entries_v3.ml   —   8 held "655" entry modules + 104 entry cases
 #                               (candidate_entry655 requires a pristine session)
-#   3. verify_soundness_v3.ml —   3 end-to-end executable soundness modules
-#                               (verify_expr973, verify_typechecker974,
-#                                verify_environment975)
+#   3. verify_soundness_v3.ml —   4 end-to-end executable soundness & injectivity
+#                               preservation modules (verify_expr973,
+#                               verify_typechecker974,
+#                               injectivity_preservation976,
+#                               verify_environment975)
 # Usage: sh hol/kernel_v3_complete/verify_all_v3.sh [--only main|entries|soundness|check] [LOGDIR]
 set -eu
 HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
@@ -101,7 +103,7 @@ case "$MODE" in
     exit 0
     ;;
   soundness)
-    grep -q '^V3S_SUMMARY loaded=3 failed=0 total=3$' "$SOUNDNESS_LOG" &&
+    grep -q '^V3S_SUMMARY loaded=4 failed=0 total=4$' "$SOUNDNESS_LOG" &&
     grep -q '^AXIOMS=3$' "$SOUNDNESS_LOG" &&
     grep -q '^V3_CHECK_AXIOMS_OK$' "$SOUNDNESS_LOG" &&
     grep -q '^V3_LOAD_DONE$' "$SOUNDNESS_LOG" && echo "V3_SOUNDNESS_VERIFIED" || exit 1
@@ -134,7 +136,7 @@ if grep -q '^V3_SUMMARY loaded=130 failed=0 total=130$' "$MAIN_LOG" &&
    grep -q '^AXIOMS=3$' "$ENTRIES_LOG" &&
    grep -q '^V3_CHECK_AXIOMS_OK$' "$ENTRIES_LOG" &&
    grep -q '^V3_LOAD_DONE$' "$ENTRIES_LOG" &&
-   grep -q '^V3S_SUMMARY loaded=3 failed=0 total=3$' "$SOUNDNESS_LOG" &&
+   grep -q '^V3S_SUMMARY loaded=4 failed=0 total=4$' "$SOUNDNESS_LOG" &&
    grep -q '^AXIOMS=3$' "$SOUNDNESS_LOG" &&
    grep -q '^V3_CHECK_AXIOMS_OK$' "$SOUNDNESS_LOG" &&
    grep -q '^V3_LOAD_DONE$' "$SOUNDNESS_LOG"; then
